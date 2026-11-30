@@ -123,6 +123,6 @@ El código está en un solo archivo, en este orden: motor sin interfaz (`filtrar
 ## Licencias
 
 - **Código:** [MIT](LICENSE). © 2026 Bruno Gutiérrez ([@bruneskycoder](https://github.com/bruneskycoder)).
-- **Fuentes incluidas:** VT323 y Share Tech Mono, bajo SIL Open Font License 1.1 ([LICENSE-FUENTES.txt](LICENSE-FUENTES.txt)).
+- **Fuentes incluidas:** VT323 y Share Tech Mono, bajo SIL Open Font License 1.1 ([fuentes/LICENCIA-OFL.txt](fuentes/LICENCIA-OFL.txt)).
 - **Lo que el programa instala** tiene su propia licencia y no se distribuye con este repositorio: LibreOffice (MPL 2.0), PyMuPDF (AGPL 3.0 o comercial), Pillow (MIT-CMU, licencia HPND) y tkinterdnd2 (MIT). Si algún día se empaqueta un `.exe` con PyMuPDF adentro, hay que revisar las condiciones de la AGPL.
 - PDFsam es un programa aparte, sin vínculo con este proyecto.
