@@ -6696,7 +6696,7 @@ class App(_BaseTk):
 # VT323 (recortada a caracteres latinos) y Share Tech Mono (sin modificar), ambas bajo
 # SIL Open Font License 1.1. Copyright 2011, The VT323 Project Authors. Copyright (c) 2012,
 # Carrois Type Design, Ralph du Carrois, with Reserved Font Name 'Share'.
-# Texto de la licencia: LICENSE-FUENTES.txt del repositorio.
+# Texto de la licencia: fuentes/LICENCIA-OFL.txt del repositorio.
 FUENTES_B64 = {
     "VT323-Regular.ttf": """
 AAEAAAAOAIAAAwBgR0RFRgIqAmEAALBoAAAALkdQT1NEdkx1AACwmAAAACBHU1VC1kzSgQAAsLgAAAH2T1MvMmawhvAAAKyMAAAA
