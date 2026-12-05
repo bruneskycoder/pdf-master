@@ -12,11 +12,13 @@ Ventanas:
 
 Motor de conversión: LibreOffice (si falta, el programa lo descarga y lo instala).
 Motor PDF: PyMuPDF; escáner de fotos: Pillow (si faltan, el programa los instala con pip, una sola vez).
-Fuentes incluidas: VT323 y Share Tech Mono (SIL Open Font License 1.1).
+Temas: «moderno» (por defecto, claro u oscuro según Windows) y «retro» (escondido).
+Fuentes incluidas: VT323 y Share Tech Mono (SIL Open Font License 1.1), solo para el tema retro.
 
 Licencia MIT. © 2026 Bruno Gutiérrez (@bruneskycoder).
 """
 import base64
+import functools
 import hashlib
 import json
 import os
@@ -72,7 +74,7 @@ except Exception:
     _BaseTk = tk.Tk
     HAY_DND = False
 
-VERSION = "5.7"
+VERSION = "6.0"
 CONVERTIBLES = {".docx", ".doc", ".pptx", ".ppt"}
 EXT = CONVERTIBLES | {".pdf"}
 CONFIG = Path.home() / ".convertidor_word_pdf.json"
@@ -2273,34 +2275,35 @@ class DialogoPaginas(tk.Toplevel):
         super().__init__(app)
         self.app, self.ruta = app, ruta
         self.title(f"Eliminar páginas — {ruta.name}")
-        self.geometry("960x700")
+        geo_ventana(self, 960, 700)
         self.configure(background=BG)
         barra_oscura(self)
         self.vars, self.celdas, self.imagenes = [], [], []
         self.tmp = Path(tempfile.mkdtemp(prefix="miniaturas_"))
         self.protocol("WM_DELETE_WINDOW", self._cerrar)
 
+        mx, my = (8, 6) if TEMA_ACTUAL[0] == "retro" else (24, 14)  # márgenes de la ventana
         barra = ttk.Frame(self)
-        barra.pack(fill="x", padx=8, pady=6)
-        ttk.Button(barra, text="[Marcar impares]", command=lambda: self._marcar(lambda n: n % 2 == 1)).pack(side="left")
-        ttk.Button(barra, text="[Marcar pares]", command=lambda: self._marcar(lambda n: n % 2 == 0)).pack(side="left", padx=4)
-        ttk.Button(barra, text="[Marcar intervalo…]", command=self._intervalo).pack(side="left")
-        ttk.Button(barra, text="[Desmarcar todas]", command=lambda: self._marcar(lambda n: False)).pack(side="left", padx=4)
+        barra.pack(fill="x", padx=mx, pady=my)
+        ttk.Button(barra, text=tx("[Marcar impares]"), command=lambda: self._marcar(lambda n: n % 2 == 1)).pack(side="left")
+        ttk.Button(barra, text=tx("[Marcar pares]"), command=lambda: self._marcar(lambda n: n % 2 == 0)).pack(side="left", padx=4)
+        ttk.Button(barra, text=tx("[Marcar intervalo…]"), command=self._intervalo).pack(side="left")
+        ttk.Button(barra, text=tx("[Desmarcar todas]"), command=lambda: self._marcar(lambda n: False)).pack(side="left", padx=4)
         self.v_estado = tk.StringVar(value="Generando miniaturas…")
         ttk.Label(barra, textvariable=self.v_estado, style="Muted.TLabel").pack(side="right")
 
         pie = ttk.Frame(self)
-        pie.pack(side="bottom", fill="x", padx=8, pady=6)
+        pie.pack(side="bottom", fill="x", padx=mx, pady=my)
         self.v_reemplazar = tk.BooleanVar(value=False)
         ttk.Checkbutton(pie, text="Reemplazar el PDF original (si no, crea “… (sin páginas).pdf”)",
                         variable=self.v_reemplazar).pack(side="left")
-        ttk.Button(pie, text="[Cancelar]", command=self._cerrar).pack(side="right")
-        self.btn_guardar = ttk.Button(pie, text="[ ELIMINAR LAS MARCADAS ]", command=self._guardar,
+        ttk.Button(pie, text=tx("[Cancelar]"), command=self._cerrar).pack(side="right")
+        self.btn_guardar = ttk.Button(pie, text=tx("[ ELIMINAR LAS MARCADAS ]"), command=self._guardar,
                                       style="Accent.TButton", state="disabled")
         self.btn_guardar.pack(side="right", padx=6)
 
         cuerpo = ttk.Frame(self)
-        cuerpo.pack(fill="both", expand=True, padx=8)
+        cuerpo.pack(fill="both", expand=True, padx=mx)
         self.canvas = tk.Canvas(cuerpo, background=BG, highlightthickness=0)
         sb = ttk.Scrollbar(cuerpo, command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=sb.set)
@@ -2488,7 +2491,7 @@ class OpcionesPDF(tk.Toplevel):
 
         cont = ttk.Frame(self, padding=(22, 14, 22, 14))
         cont.pack(fill="both", expand=True)
-        ttk.Label(cont, text="OPCIONES DEL PDF", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(cont, text=tx("OPCIONES DEL PDF"), style="Title.TLabel").pack(anchor="w")
         ttk.Label(cont, style="Muted.TLabel", text=f"{n_fotos} foto(s) en la lista."
                   ).pack(anchor="w", pady=(0, 8))
         cols = ttk.Frame(cont)
@@ -2498,7 +2501,7 @@ class OpcionesPDF(tk.Toplevel):
         der.pack(side="left", fill="y", anchor="n", padx=(28, 0))
 
         def seccion(padre, titulo):
-            ttk.Label(padre, text=titulo, style="Section.TLabel").pack(anchor="w", pady=(8, 2))
+            ttk.Label(padre, text=tx(titulo), style="Section.TLabel").pack(anchor="w", pady=(8, 2))
 
         seccion(izq, "TAMAÑO")
         for v, t in self.TAMANOS:
@@ -2539,13 +2542,13 @@ class OpcionesPDF(tk.Toplevel):
         ttk.Checkbutton(cont, text="Enderezar automáticamente", variable=self.v_endereza
                         ).pack(anchor="w", pady=(12, 0))
         tk.Label(cont, textvariable=self.v_error, background=BG, foreground=ROJO,
-                 font=(escaner.app.fam, 10), justify="left", wraplength=560, anchor="w"
+                 font=(escaner.app.fam, 10), justify="left", wraplength=px(560), anchor="w"
                  ).pack(fill="x", pady=(8, 0))
         pie = ttk.Frame(cont)
         pie.pack(fill="x", pady=(8, 0))
-        ttk.Button(pie, text="[ GUARDAR PDF ]", style="Accent.TButton", command=self.guardar
+        ttk.Button(pie, text=tx("[ GUARDAR PDF ]"), style="Accent.TButton", command=self.guardar
                    ).pack(side="right")
-        ttk.Button(pie, text="[Cancelar]", command=self.destroy).pack(side="right", padx=(0, 10))
+        ttk.Button(pie, text=tx("[Cancelar]"), command=self.destroy).pack(side="right", padx=(0, 10))
         self._refrescar()
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         self.bind("<Escape>", lambda e: self.destroy())
@@ -2621,8 +2624,8 @@ class Escaner(tk.Toplevel):
         super().__init__(app)
         self.app = app
         self.title("Escanear fotos a PDF")
-        self.geometry("1110x740")
-        self.minsize(1000, 680)
+        geo_ventana(self, 1110, 740)
+        self.minsize(min(px(1000), self.winfo_screenwidth() - px(20)), min(px(680), self.winfo_screenheight() - px(70)))
         self.configure(background=BG)
         barra_oscura(self)
         self.tmp = Path(tempfile.mkdtemp(prefix="escaner_"))
@@ -2651,7 +2654,7 @@ class Escaner(tk.Toplevel):
     def _armar(self):
         cont = ttk.Frame(self, padding=(22, 14, 22, 12))
         cont.pack(fill="both", expand=True)
-        ttk.Label(cont, text="ESCÁNER DE DOCUMENTOS", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(cont, text=tx("ESCÁNER DE DOCUMENTOS"), style="Title.TLabel").pack(anchor="w")
         ttk.Label(cont, style="Muted.TLabel",
                   text="Sacale fotos a una hoja, ajustá las esquinas y armá un PDF. Todo pasa en "
                        "esta PC."
@@ -2659,11 +2662,11 @@ class Escaner(tk.Toplevel):
         # abajo primero, para que no lo tape el resto
         pie = ttk.Frame(cont)
         pie.pack(side="bottom", fill="x", pady=(8, 0))
-        ttk.Label(pie, textvariable=self.v_estado, style="Muted.TLabel", wraplength=1000,
+        ttk.Label(pie, textvariable=self.v_estado, style="Muted.TLabel", wraplength=px(1000),
                   justify="left").pack(side="bottom", anchor="w", pady=(8, 0))
         fila = ttk.Frame(pie)
         fila.pack(fill="x")
-        self.btn_crear = ttk.Button(fila, text="[ CREAR PDF ]", style="Accent.TButton",
+        self.btn_crear = ttk.Button(fila, text=tx("[ CREAR PDF ]"), style="Accent.TButton",
                                     command=self.crear_pdf)
         self.btn_crear.pack(side="right")
 
@@ -2672,14 +2675,15 @@ class Escaner(tk.Toplevel):
         # izquierda: lista de fotos
         izq = ttk.Frame(medio)
         izq.pack(side="left", fill="y")
-        ttk.Label(izq, text="FOTOS", style="Section.TLabel").pack(anchor="w")
-        ttk.Button(izq, text="[ + AGREGAR FOTOS ]", command=self.agregar_dialogo
+        ttk.Label(izq, text=tx("FOTOS"), style="Section.TLabel").pack(anchor="w")
+        ttk.Button(izq, text=tx("[ + AGREGAR FOTOS ]"), command=self.agregar_dialogo
                    ).pack(anchor="w", pady=(4, 6))
         cuerpo = tk.Frame(izq, background=LINEA, padx=1, pady=1)
         cuerpo.pack(fill="both", expand=True)
         sb = ttk.Scrollbar(cuerpo)
         sb.pack(side="right", fill="y")
-        self.lista = tk.Listbox(cuerpo, selectmode="browse", activestyle="none", width=26,
+        self.lista = tk.Listbox(cuerpo, selectmode="browse", activestyle="none",
+                                width=26 if TEMA_ACTUAL[0] == "retro" else 24,
                                 exportselection=False, yscrollcommand=sb.set, relief="flat",
                                 borderwidth=0, highlightthickness=0, background=PANEL,
                                 foreground=FG, font=(self.app.fam, 10),
@@ -2689,32 +2693,34 @@ class Escaner(tk.Toplevel):
         self.lista.bind("<<ListboxSelect>>", self._elegida)
         fb = ttk.Frame(izq)
         fb.pack(fill="x", pady=(6, 0))
-        for texto, cmd in (("[Quitar]", self.quitar), ("[Subir]", lambda: self.mover(-1)),
-                           ("[Bajar]", lambda: self.mover(1))):
+        for texto, cmd in ((tx("[Quitar]"), self.quitar), (tx("[Subir]"), lambda: self.mover(-1)),
+                           (tx("[Bajar]"), lambda: self.mover(1))):
             ttk.Button(fb, text=texto, style="Link.TButton", command=cmd).pack(side="left", padx=(0, 8))
         # derecha: controles (se arma antes que el centro para que el recuadro tome el resto)
         der = ttk.Frame(medio)
         der.pack(side="right", fill="y", padx=(16, 0))
-        ttk.Label(der, text="MODO", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(der, text=tx("MODO"), style="Section.TLabel").pack(anchor="w")
         for valor, texto in self.MODOS:
             ttk.Radiobutton(der, text=texto, value=valor, variable=self.v_modo,
                             command=self._modo_cambiado).pack(anchor="w")
         ttk.Checkbutton(der, text="Aplicar el modo a\ntodas las fotos", variable=self.v_todas,
                         command=self._modo_cambiado).pack(anchor="w", pady=(6, 0))
-        ttk.Label(der, text="HOJA", style="Section.TLabel").pack(anchor="w", pady=(14, 2))
-        for texto, cmd in (("[Rotar]", self.rotar), ("[Detectar bordes]", self.detectar),
-                           ("[Toda la hoja]", self.toda_la_hoja)):
+        ttk.Label(der, text=tx("HOJA"), style="Section.TLabel").pack(anchor="w", pady=(14, 2))
+        for texto, cmd in ((tx("[Rotar]"), self.rotar), (tx("[Detectar bordes]"), self.detectar),
+                           (tx("[Toda la hoja]"), self.toda_la_hoja)):
             ttk.Button(der, text=texto, command=cmd).pack(anchor="w", pady=2)
-        ttk.Label(der, text="RESULTADO", style="Section.TLabel").pack(anchor="w", pady=(14, 2))
-        self.btn_ver = ttk.Button(der, text="[Ver resultado]", command=self.ver_resultado)
+        ttk.Label(der, text=tx("RESULTADO"), style="Section.TLabel").pack(anchor="w", pady=(14, 2))
+        self.btn_ver = ttk.Button(der, text=tx("[Ver resultado]"), command=self.ver_resultado)
         self.btn_ver.pack(anchor="w", pady=2)
-        ttk.Label(der, style="Muted.TLabel", justify="left", wraplength=190,
-                  text="Arrastrá los cuadrados verdes hasta las esquinas de la hoja. "
+        ttk.Label(der, style="Muted.TLabel", justify="left", wraplength=px(190),
+                  text="Arrastrá los cuadrados " + ("verdes " if TEMA_ACTUAL[0] == "retro" else "")
+                       + "hasta las esquinas de la hoja. "
                        "El giro se ve en el resultado."
                   ).pack(anchor="w", pady=(14, 0))
         # centro: vista previa con las asas
         marco = tk.Frame(medio, background=LINEA, padx=1, pady=1)
         marco.pack(side="left", padx=16)
+        self.LONA = (px(560), px(520))
         self.lona = tk.Canvas(marco, width=self.LONA[0], height=self.LONA[1], background=PANEL,
                               highlightthickness=0)
         self.lona.pack()
@@ -2807,7 +2813,7 @@ class Escaner(tk.Toplevel):
             self.lista.see(self.actual)
             self.v_modo.set(self.fotos[self.actual]["modo"])
         self.viendo = False
-        self.btn_ver.config(text="[Ver resultado]")
+        self.btn_ver.config(text=tx("[Ver resultado]"))
         self._mostrar()
 
     def _elegida(self, _=None):
@@ -2817,7 +2823,7 @@ class Escaner(tk.Toplevel):
         self.actual = sel[0]
         self.v_modo.set(self.fotos[self.actual]["modo"])
         self.viendo = False
-        self.btn_ver.config(text="[Ver resultado]")
+        self.btn_ver.config(text=tx("[Ver resultado]"))
         self._mostrar()
 
     def quitar(self):
@@ -2845,7 +2851,8 @@ class Escaner(tk.Toplevel):
         if self.actual is None:
             self.lona.create_text(self.LONA[0] // 2, self.LONA[1] // 2, fill=GRIS, justify="center",
                                   font=(self.app.fam, 11),
-                                  text="SIN FOTOS.\n\nTocá [ + AGREGAR FOTOS ]")
+                                  text=("SIN FOTOS.\n\nTocá [ + AGREGAR FOTOS ]" if TEMA_ACTUAL[0] == "retro"
+                                        else "Todavía no hay fotos.\n\nTocá «Agregar fotos»."))
             return
         f = self.fotos[self.actual]
         if self.viendo and self.resultado:
@@ -2935,7 +2942,7 @@ class Escaner(tk.Toplevel):
 
     def _volver_a_editar(self):
         self.viendo = False
-        self.btn_ver.config(text="[Ver resultado]")
+        self.btn_ver.config(text=tx("[Ver resultado]"))
         self._mostrar()
 
     def ver_resultado(self):
@@ -3049,10 +3056,11 @@ class Escaner(tk.Toplevel):
                         self.resultado = {"vista": r["vista"], "vw": r["vista_ancho"],
                                           "vh": r["vista_alto"]}
                         self.viendo = True
-                        self.btn_ver.config(text="[Volver a editar]")
+                        self.btn_ver.config(text=tx("[Volver a editar]"))
                         self._mostrar()
-                        self.v_estado.set("Así queda esta foto. Tocá [Volver a editar] para "
-                                          "ajustar.")
+                        self.v_estado.set("Así queda esta foto. Tocá "
+                                          + (tx("[Volver a editar]") if TEMA_ACTUAL[0] == "retro"
+                                             else "«Volver a editar»") + " para ajustar.")
                 elif tipo == "error":
                     msg, nombre = dato
                     if msg in ("no_imagenes", "no_pymupdf"):
@@ -3103,8 +3111,8 @@ class LectorMD(tk.Toplevel):
         super().__init__(app)
         self.app = app
         self.title("Lector de Markdown")
-        self.geometry("980x740")
-        self.minsize(640, 460)
+        geo_ventana(self, 980, 740)
+        self.minsize(min(px(640), self.winfo_screenwidth() - px(20)), min(px(460), self.winfo_screenheight() - px(70)))
         self.configure(background=BG)
         barra_oscura(self)
         self.ruta = None
@@ -3129,26 +3137,28 @@ class LectorMD(tk.Toplevel):
     def _armar(self):
         cont = ttk.Frame(self, padding=(22, 14, 22, 12))
         cont.pack(fill="both", expand=True)
-        ttk.Label(cont, text="LECTOR DE MARKDOWN", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(cont, text=tx("LECTOR DE MARKDOWN"), style="Title.TLabel").pack(anchor="w")
         pie = ttk.Frame(cont)
         pie.pack(side="bottom", fill="x", pady=(8, 0))
-        ttk.Label(pie, textvariable=self.v_estado, style="Muted.TLabel", wraplength=860,
+        ttk.Label(pie, textvariable=self.v_estado, style="Muted.TLabel", wraplength=px(860),
                   justify="left").pack(side="left", anchor="w")
-        self.btn_pdf = ttk.Button(pie, text="[ EXPORTAR A PDF ]", style="Accent.TButton",
+        self.btn_pdf = ttk.Button(pie, text=tx("[ EXPORTAR A PDF ]"), style="Accent.TButton",
                                   command=self.exportar)
         self.btn_pdf.pack(side="right")
         arriba = ttk.Frame(cont)
         arriba.pack(fill="x", pady=(6, 8))
-        ttk.Button(arriba, text="[ ABRIR… ]", style="Accent.TButton", command=self.abrir_dialogo
+        ttk.Button(arriba, text=tx("[ ABRIR… ]"),
+                   style="Accent.TButton" if TEMA_ACTUAL[0] == "retro" else "TButton",
+                   command=self.abrir_dialogo
                    ).pack(side="left")
-        ttk.Button(arriba, text="[Recargar]", style="Link.TButton", command=self.recargar
+        ttk.Button(arriba, text=tx("[Recargar]"), style="Link.TButton", command=self.recargar
                    ).pack(side="left", padx=(12, 0))
         ttk.Label(arriba, textvariable=self.v_nombre, style="Muted.TLabel"
                   ).pack(side="left", padx=(14, 0))
-        for texto, paso in (("[A+]", 1), ("[A-]", -1)):
+        for texto, paso in ((tx("[A+]"), 1), (tx("[A-]"), -1)):
             ttk.Button(arriba, text=texto, style="Link.TButton",
                        command=lambda p=paso: self.cambiar_tam(p)).pack(side="right", padx=(8, 0))
-        ttk.Button(arriba, text="[Buscar]", style="Link.TButton", command=self.buscar
+        ttk.Button(arriba, text=tx("[Buscar]"), style="Link.TButton", command=self.buscar
                    ).pack(side="right", padx=(8, 0))
         self.campo = ttk.Entry(arriba, textvariable=self.v_buscar, width=22)
         self.campo.pack(side="right")
@@ -3163,7 +3173,9 @@ class LectorMD(tk.Toplevel):
         self.caja = tk.Text(marco, wrap="word", state="disabled", relief="flat", borderwidth=0,
                             highlightthickness=0, background=PANEL, foreground=FG,
                             insertbackground=ACENTO, selectbackground=ACENTO_OSC,
-                            selectforeground=ACENTO, padx=26, pady=18, cursor="arrow",
+                            selectforeground=FG if self.app.tema == "moderno" else ACENTO,
+                            padx=26 if self.app.tema == "retro" else 40,
+                            pady=18 if self.app.tema == "retro" else 28, cursor="arrow",
                             yscrollcommand=sy.set, xscrollcommand=sx.set,
                             font=(self.app.fam, self.TAM_BASE))
         self.caja.pack(side="left", fill="both", expand=True)
@@ -3175,6 +3187,7 @@ class LectorMD(tk.Toplevel):
         import tkinter.font as tkfont
         esc = self.tam / self.TAM_BASE
         mono, tit = self.app.fam, self.app.fam_titulo
+        moderno = self.app.tema == "moderno"
         if not hasattr(self, "f"):
             self.f = {}
         defs = {"base": (mono, self.tam, "normal", "roman"),
@@ -3185,6 +3198,11 @@ class LectorMD(tk.Toplevel):
                 "h1": (tit, round(30 * esc), "normal", "roman"),
                 "h2": (tit, round(24 * esc), "normal", "roman"),
                 "h3": (tit, round(20 * esc), "normal", "roman")}
+        if moderno:  # texto proporcional legible; solo el código va en monoespaciada
+            defs["code"] = (self.app.fam_mono, max(self.tam - 1, 7), "normal", "roman")
+            defs["h1"] = (tit, round(22 * esc), "bold", "roman")
+            defs["h2"] = (tit, round(17 * esc), "bold", "roman")
+            defs["h3"] = (tit, round(14 * esc), "bold", "roman")
         for nombre, (fam, tam, peso, inclinacion) in defs.items():
             if nombre in self.f:
                 self.f[nombre].configure(family=fam, size=tam, weight=peso, slant=inclinacion)
@@ -3193,25 +3211,31 @@ class LectorMD(tk.Toplevel):
                                              slant=inclinacion)
         t = self.caja
         t.configure(font=self.f["base"])
-        t.tag_configure("h1", font=self.f["h1"], foreground=ACENTO, spacing1=10, spacing3=8)
-        t.tag_configure("h2", font=self.f["h2"], foreground=ACENTO, spacing1=8, spacing3=6)
-        t.tag_configure("h3", font=self.f["h3"], foreground=ACENTO, spacing1=6, spacing3=4)
-        t.tag_configure("b", font=self.f["b"], foreground=ACENTO2)
-        t.tag_configure("i", font=self.f["i"], foreground=GRIS)
-        t.tag_configure("bi", font=self.f["bi"], foreground=ACENTO2)
-        t.tag_configure("code", font=self.f["code"], foreground=GRIS, background=PANEL2)
-        t.tag_configure("codeblock", font=self.f["code"], foreground=GRIS, background=PANEL2,
+        c_tit, c_neg, c_cur, c_cod = ((FG, FG, FG, FG) if moderno
+                                      else (ACENTO, ACENTO2, GRIS, GRIS))
+        t.tag_configure("h1", font=self.f["h1"], foreground=c_tit, spacing1=10, spacing3=8)
+        t.tag_configure("h2", font=self.f["h2"], foreground=c_tit, spacing1=8, spacing3=6)
+        t.tag_configure("h3", font=self.f["h3"], foreground=c_tit, spacing1=6, spacing3=4)
+        t.tag_configure("b", font=self.f["b"], foreground=c_neg)
+        t.tag_configure("i", font=self.f["i"], foreground=c_cur)
+        t.tag_configure("bi", font=self.f["bi"], foreground=c_neg)
+        t.tag_configure("code", font=self.f["code"], foreground=c_cod, background=PANEL2)
+        t.tag_configure("codeblock", font=self.f["code"], foreground=c_cod, background=PANEL2,
                         lmargin1=14, lmargin2=14, wrap="none")
         t.tag_configure("tabla", font=self.f["code"], foreground=FG, background=PANEL2,
                         lmargin1=14, lmargin2=14, wrap="none")
-        t.tag_configure("quote", foreground=TENUE, lmargin1=28, lmargin2=28)
+        t.tag_configure("quote", foreground=GRIS if moderno else TENUE, lmargin1=28, lmargin2=28)
         t.tag_configure("li", spacing1=2)
         for nivel in range(7):
             t.tag_configure("nivel%d" % nivel, lmargin1=10 + 22 * nivel, lmargin2=30 + 22 * nivel)
         t.tag_configure("hr", foreground=LINEA, wrap="none")
-        t.tag_configure("link", foreground=VERDE, underline=True)
-        t.tag_configure("hallazgo", background=AMBAR, foreground=TINTA)
-        t.tag_configure("actual", background=ACENTO, foreground=TINTA)
+        t.tag_configure("link", foreground=ACENTO if moderno else VERDE, underline=True)
+        if moderno:  # resaltado suave; la coincidencia actual, con el acento tenue
+            t.tag_configure("hallazgo", background=RESALTE, foreground=FG)
+            t.tag_configure("actual", background=ACENTO_OSC, foreground=ACENTO)
+        else:
+            t.tag_configure("hallazgo", background=AMBAR, foreground=TINTA)
+            t.tag_configure("actual", background=ACENTO, foreground=TINTA)
         t.tag_raise("hallazgo")
         t.tag_raise("actual")
         t.tag_bind("link", "<Enter>", lambda e: t.configure(cursor="hand2"))
@@ -3413,6 +3437,79 @@ ACENTO, ACENTO2, ACENTO_OSC = "#39ff14", "#d2ffc8", "#0f3d12"
 TINTA, ROJO, VERDE, AMBAR = "#030704", "#ff5a4a", "#d2ffc8", "#ffc43d"
 BRILLO = "#12400f"   # halo alrededor del texto de fósforo
 BARRIDO = "#07120a"  # líneas de barrido de la pantalla
+RESALTE = AMBAR      # fondo de las coincidencias de la búsqueda
+ACENTO3 = ACENTO     # botón presionado (en el tema retro es el mismo verde)
+LINEA2 = LINEA       # borde de campos y casillas
+
+# ---- temas. «moderno» (por defecto) es el que se muestra; «retro» es el modo escondido de
+# fósforo verde (arriba). Cada tema es una paleta que se vuelca en las variables de arriba
+# ANTES de armar la interfaz (cargar_tema). En el tema moderno TINTA es el texto que va sobre
+# el color de acento, y ACENTO_OSC es el acento tenue (fondo de la fila elegida).
+TEMAS = ("moderno", "retro")
+APARIENCIAS = ("auto", "claro", "oscuro")
+NOMBRES_PALETA = ("BG", "PANEL", "PANEL2", "LINEA", "LINEA2", "FG", "GRIS", "TENUE", "ACENTO",
+                  "ACENTO2", "ACENTO3", "ACENTO_OSC", "TINTA", "ROJO", "VERDE", "AMBAR",
+                  "BRILLO", "BARRIDO", "RESALTE")
+PALETAS = {
+    "retro": {n: globals()[n] for n in NOMBRES_PALETA},
+    "claro": dict(BG="#F6F7F9", PANEL="#FFFFFF", PANEL2="#EEF0F3", LINEA="#E3E5E8",
+                  LINEA2="#C9CDD4", FG="#17181C", GRIS="#5E6470", TENUE="#5E6470",
+                  ACENTO="#3B5BDB", ACENTO2="#324FC0", ACENTO3="#2B45A8", ACENTO_OSC="#E8EDFC",
+                  TINTA="#FFFFFF", ROJO="#C92A2A", VERDE="#1B7F45", AMBAR="#A85400",
+                  BRILLO="#F6F7F9", BARRIDO="#F6F7F9", RESALTE="#FFF0B3"),
+    "oscuro": dict(BG="#121317", PANEL="#1B1D22", PANEL2="#23262D", LINEA="#2C2F36",
+                   LINEA2="#3E424B", FG="#ECEDEF", GRIS="#A3A8B3", TENUE="#A3A8B3",
+                   ACENTO="#7C93F5", ACENTO2="#93A6F7", ACENTO3="#6B82E8", ACENTO_OSC="#262C47",
+                   TINTA="#121317", ROJO="#FF8A80", VERDE="#4CC38A", AMBAR="#E5A13F",
+                   BRILLO="#121317", BARRIDO="#121317", RESALTE="#4A3F12"),
+}
+TEMA_OSCURO = True  # la barra de título de Windows es oscura (retro y apariencia oscura)
+
+
+def tema_de(cfg):
+    t = cfg.get("tema")
+    return t if t in TEMAS else "moderno"
+
+
+def apariencia_de(cfg):
+    a = cfg.get("apariencia")
+    return a if a in APARIENCIAS else "auto"
+
+
+def windows_usa_tema_oscuro():
+    """True si Windows tiene las aplicaciones en modo oscuro. En otros sistemas, o si no se
+    puede leer el registro: False (claro)."""
+    if not ES_WINDOWS:
+        return False
+    try:
+        import winreg
+        clave = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                               r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        try:
+            return winreg.QueryValueEx(clave, "AppsUseLightTheme")[0] == 0
+        finally:
+            winreg.CloseKey(clave)
+    except Exception:
+        return False
+
+
+def paleta_de(cfg):
+    """'retro', 'claro' u 'oscuro' según la configuración (y Windows, si es automática)."""
+    if tema_de(cfg) == "retro":
+        return "retro"
+    a = apariencia_de(cfg)
+    return "oscuro" if a == "oscuro" or (a == "auto" and windows_usa_tema_oscuro()) else "claro"
+
+
+def cargar_tema(cfg):
+    """Vuelca la paleta del tema en las variables globales. Hay que llamarla antes de armar
+    la interfaz. Devuelve 'moderno' o 'retro'."""
+    global TEMA_OSCURO
+    clave = paleta_de(cfg)
+    globals().update(PALETAS[clave])
+    TEMA_OSCURO = clave != "claro"
+    TEMA_ACTUAL[0] = tema_de(cfg)
+    return TEMA_ACTUAL[0]
 
 EFECTOS = ("completos", "reducidos", "apagados")
 GLIFOS = "0123456789ABCDEFHKMNXZ$#%&*+=<>:;?¥§¤ÆØßÞðµ¶"  # todos existen en VT323
@@ -3471,15 +3568,93 @@ def elegir_fuentes(raiz):
             FUENTE_TEXTO if FUENTE_TEXTO in familias else reserva)
 
 
+_FUENTES_SISTEMA = {}
+
+
+def fuentes_modernas(raiz):
+    """(interfaz, monoespaciada, semibold o None) del sistema, para el tema moderno. Se leen una
+    sola vez, antes de que el tema retro cambie las fuentes por defecto de Tk."""
+    if not _FUENTES_SISTEMA:
+        import tkinter.font as tkfont
+        try:
+            familias = set(tkfont.families(raiz))
+        except tk.TclError:
+            familias = set()
+        ui = mono = None
+        if ES_WINDOWS:
+            ui = next((f for f in ("Segoe UI Variable Text", "Segoe UI") if f in familias), None)
+            mono = next((f for f in ("Cascadia Mono", "Consolas", "Courier New")
+                         if f in familias), None)
+        ui = ui or tkfont.nametofont("TkDefaultFont").actual("family")
+        mono = mono or tkfont.nametofont("TkFixedFont").actual("family")
+        semi = ui + " Semibold" if ui + " Semibold" in familias else None
+        _FUENTES_SISTEMA.update(ui=ui, mono=mono, semi=semi)
+    return _FUENTES_SISTEMA["ui"], _FUENTES_SISTEMA["mono"], _FUENTES_SISTEMA["semi"]
+
+
+def tx(texto):
+    """Texto de un botón o rótulo según el tema. En retro queda como está ([ ASÍ ], MAYÚSCULAS);
+    en moderno se le sacan los corchetes y las mayúsculas sostenidas."""
+    if TEMA_ACTUAL[0] != "moderno":
+        return texto
+    t = texto.strip()
+    if t.startswith("[") and t.endswith("]"):
+        t = t[1:-1].strip()
+    t = t.lstrip("+ ").strip()
+    letras = [c for c in t if c.isalpha()]
+    if len(letras) > 3 and all(c.isupper() for c in letras):
+        t = t.lower()
+        t = re.sub(r"\b(pdf|md)\b", lambda m: m.group(1).upper(), t)
+        t = re.sub(r"\b(markdown|word|powerpoint)\b", lambda m: _PROPIOS[m.group(1)], t)
+    return t[:1].upper() + t[1:] if t else t
+
+
+ESCALA = [1.0]  # tamaño de la interfaz respecto de 96 ppp (1.25 = escala de Windows del 125 %)
+
+
+def px(n):
+    """Píxeles de diseño (pensados para 96 ppp) llevados a la escala de la pantalla. Con el
+    tema retro la escala es siempre 1.0, así que ahí no cambia nada."""
+    return round(n * ESCALA[0]) if n else 0
+
+
+def geo_ventana(ventana, ancho, alto, pos=""):
+    """Tamaño de una ventana en píxeles de diseño, sin pasarse de la pantalla."""
+    a = min(px(ancho), ventana.winfo_screenwidth() - px(20))
+    h = min(px(alto), ventana.winfo_screenheight() - px(70))
+    ventana.geometry(f"{a}x{h}{pos}")
+
+
+def declarar_dpi():
+    """Windows: el proceso avisa que sabe de escalas de pantalla (125 %, 150 %…), así Tk usa la
+    resolución real y el texto sale nítido en vez de estirado. Si no se puede, no pasa nada."""
+    if not ES_WINDOWS:
+        return False
+    try:
+        import ctypes
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            ctypes.windll.user32.SetProcessDPIAware()
+        return True
+    except Exception:
+        return False
+
+
+_PROPIOS = {"markdown": "Markdown", "word": "Word", "powerpoint": "PowerPoint"}
+TEMA_ACTUAL = ["retro"]  # el tema de la ventana principal (lo fija App)
+
+
 def barra_oscura(ventana):
-    """Barra de título oscura en Windows 10/11 (si no se puede, queda la normal)."""
+    """Barra de título de Windows 10/11 oscura (retro o apariencia oscura) o clara. Si no se
+    puede, queda la normal."""
     if not ES_WINDOWS:
         return
     try:
         import ctypes
         ventana.update_idletasks()
         hwnd = ctypes.windll.user32.GetParent(ventana.winfo_id())
-        valor = ctypes.c_int(1)
+        valor = ctypes.c_int(1 if TEMA_OSCURO else 0)
         for atributo in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (nuevo y viejo)
             if ctypes.windll.dwmapi.DwmSetWindowAttribute(
                     hwnd, atributo, ctypes.byref(valor), ctypes.sizeof(valor)) == 0:
@@ -3815,6 +3990,11 @@ class GuionDoctor(Guion):
         "Cinco clics en el título. Sos de los míos: curioso. Seguí así.",
         "Ah, un curioso. Yo soy otro. Así empiezan las grandes amistades.",
     )
+    HALLAZGO = (  # el operador encontró el modo retro desde el aspecto moderno
+        "¿Así que lo encontraste? Hacía años que nadie tecleaba la palabra mágica.",
+        "Bienvenido al sótano, operador. Acá la tipografía es verde y las ideas, peores.",
+        "Lo encontraste solito. Los clásicos nunca mueren: solo se esconden detrás de un menú.",
+    )
     EFECTOS_COMPLETOS = (
         "Efectos completos. Ahora sí me puedo mover como corresponde.",
         "Todo encendido. Me crujen los electrones de la emoción.",
@@ -4027,6 +4207,7 @@ class DrFosforo:
         self.globo_actual = None
         self.hitos = set()
         self.saludado = self.pin_mal = self.hackeo_visto = False
+        self.hallazgo = False  # True si el operador encontró el modo retro desde el moderno
         self.generacion = 0
         app.after(app.azar.randint(25000, 45000), self._latido_periodico)
 
@@ -4052,7 +4233,10 @@ class DrFosforo:
         if self.saludado:
             return
         self.saludado = True
-        if self.pin_mal:
+        if self.hallazgo:
+            self.hallazgo = False
+            texto = self.guion.frase("HALLAZGO")
+        elif self.pin_mal:
             texto = self.guion.frase("PIN_MAL")
         elif self.app.azar.random() < 0.4:
             texto = self.guion.SALUDO_DIA[self._hora().weekday()]
@@ -4498,13 +4682,16 @@ class PantallaCRT:
 
     def __init__(self, app):
         self.app = app
+        self.cerrada = False
         self.t, self.c = self._capa(self.ALFA_VIDRIO)
         self.t2, self.c2 = self._capa(self.ALFA_MARCO)
         self._tam = None
         self._ultimo_destello = 0.0
         app.bind("<Configure>", self._seguir, add="+")
-        app.bind("<Unmap>", lambda e: self._ocultar() if e.widget is app else None, add="+")
-        app.bind("<Map>", lambda e: self._mostrar() if e.widget is app else None, add="+")
+        app.bind("<Unmap>", lambda e: self._ocultar() if e.widget is app and not self.cerrada
+                 else None, add="+")
+        app.bind("<Map>", lambda e: self._mostrar() if e.widget is app and not self.cerrada
+                 else None, add="+")
         self._mostrar()
         self._barra()
 
@@ -4553,7 +4740,7 @@ class PantallaCRT:
         self._seguir()
 
     def _seguir(self, e=None):
-        if e is not None and e.widget is not self.app:
+        if self.cerrada or (e is not None and e.widget is not self.app):
             return
         a = self.app
         w, h = a.winfo_width(), a.winfo_height()
@@ -4682,6 +4869,7 @@ class PantallaCRT:
             pass
 
     def cerrar(self):
+        self.cerrada = True
         for t in (self.t, self.t2):
             try:
                 t.destroy()
@@ -5267,18 +5455,205 @@ class Teatro:
             self.app.teatro = None
 
 
+@functools.lru_cache(maxsize=64)
+def _filas_indicador(redondo, marcado, fondo, f, paleta):
+    """Imagen (texto para PhotoImage.put) del indicador, de 26×18 unidades de diseño
+    multiplicadas por la escala f. paleta = (borde, vacío, relleno, marca)."""
+    ancho, alto = round(26 * f), round(18 * f)
+    return " ".join("{" + " ".join(_pixel_indicador(x, y, redondo, marcado, fondo, f, paleta)
+                                   for x in range(ancho)) + "}" for y in range(alto))
+
+
+def _pixel_indicador(px_, py, redondo, marcado, fondo, f=1.0, paleta=None, sub=4):
+    """Un píxel (#rrggbb) del indicador de casilla (cuadrado con esquinas redondeadas) o de
+    opción (círculo). Cada píxel se promedia de sub×sub puntos para suavizar los bordes."""
+    def rgb(h):
+        return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+    borde, vacio, lleno, marca = paleta or (LINEA2, PANEL, ACENTO, TINTA)
+    c_fondo, c_borde, c_vacio = rgb(fondo), rgb(borde), rgb(vacio)
+    c_lleno, c_marca = rgb(lleno), rgb(marca)
+    total = [0.0, 0.0, 0.0]
+    for i in range(sub):
+        for j in range(sub):
+            x, y = (px_ + (i + 0.5) / sub) / f, (py + (j + 0.5) / sub) / f  # unidades de diseño
+            col = c_fondo
+            if redondo:
+                d = ((x - 9) ** 2 + (y - 9) ** 2) ** 0.5
+                if d <= 8:
+                    col = c_lleno if marcado else (c_borde if d > 7 else c_vacio)
+                    if marcado and d <= 3:
+                        col = c_marca
+            else:
+                dx, dy = max(abs(x - 9) - 5, 0), max(abs(y - 9) - 5, 0)  # esquinas de radio 3
+                d = (dx * dx + dy * dy) ** 0.5
+                if d <= 3 and abs(x - 9) <= 8 and abs(y - 9) <= 8:
+                    col = c_lleno if marcado else (c_borde if d > 2 or max(abs(x - 9), abs(y - 9)) > 7
+                                                   else c_vacio)
+                    if marcado:  # tilde: dos segmentos
+                        for (ax, ay, bx, by) in ((5, 9.4, 7.7, 12), (7.7, 12, 12.6, 6.2)):
+                            vx, vy = bx - ax, by - ay
+                            t = max(0, min(1, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)))
+                            if ((x - ax - t * vx) ** 2 + (y - ay - t * vy) ** 2) ** 0.5 <= 0.9:
+                                col = c_marca
+            for k in range(3):
+                total[k] += col[k]
+    n = sub * sub
+    return "#%02x%02x%02x" % tuple(round(v / n) for v in total)
+
+
+class BarraFina(BarraSegmentada):
+    """Barra de progreso del tema moderno: una línea de 4 px con el acento. Misma interfaz que
+    BarraSegmentada (config(maximum=, value=), cget, fraccion)."""
+
+    def __init__(self, padre, **kw):
+        super().__init__(padre, **kw)
+        self.configure(height=px(4), background=BG)
+        self.visible = False  # solo se ve mientras se trabaja
+
+    def mostrar(self, si):
+        self.visible = bool(si)
+        self._dibujado = None
+        self._dibujar()
+
+    def _dibujar(self, forzar=False):
+        ancho = self.winfo_width()
+        if ancho < 20:
+            return
+        if not self.visible:
+            self.delete("all")
+            self._dibujado = None
+            return
+        lleno = round(self.fraccion() * ancho)
+        clave = (ancho, lleno)
+        if clave == self._dibujado and not forzar:
+            return
+        self._dibujado = clave
+        self.delete("all")
+        alto = px(4)
+        self.create_rectangle(0, 0, ancho, alto, width=0, fill=LINEA)
+        if lleno:
+            self.create_rectangle(0, 0, lleno, alto, width=0, fill=ACENTO)
+
+
+class ZonaSoltar(tk.Canvas):
+    """Zona de archivos vacía del tema moderno: borde discontinuo, la consigna y las dos formas
+    de elegir (archivos o una carpeta). Si no hay arrastrar y soltar, la consigna lo dice."""
+
+    def __init__(self, padre, app):
+        super().__init__(padre, background=PANEL, highlightthickness=0, height=px(190))
+        self.app = app
+        self.texto = ("Arrastrá Word, PowerPoint o PDF acá" if HAY_DND
+                      else "Agregá Word, PowerPoint o PDF")
+        self.btn = ttk.Button(self, text="Elegir archivos", command=app.elegir_archivos)
+        self.lnk = ttk.Button(self, text="o una carpeta", style="CardLink.TButton",
+                              command=app.elegir)
+        self.bind("<Configure>", lambda e: self._dibujar())
+
+    def _dibujar(self):
+        a, h = self.winfo_width(), self.winfo_height()
+        if a < px(60) or h < px(60):
+            return
+        self.delete("all")
+        x1, y1, x2, y2, r = 1, 1, a - 2, h - 2, px(14)
+        pts = [x1 + r, y1, x1 + r, y1, x2 - r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y1 + r,
+               x2, y2 - r, x2, y2 - r, x2, y2, x2 - r, y2, x2 - r, y2, x1 + r, y2, x1 + r, y2,
+               x1, y2, x1, y2 - r, x1, y2 - r, x1, y1 + r, x1, y1 + r, x1, y1]
+        self.create_polygon(pts, smooth=True, fill="", outline=LINEA2, dash=(px(5), px(4)), width=max(1, px(1)))
+        cx, cy = a // 2, h // 2
+        self.create_text(cx, cy - px(38), text=self.texto, fill=FG, font=self.app.semi(12))
+        self.create_text(cx, cy - px(12), text="Word (.docx, .doc), PowerPoint (.pptx, .ppt) y PDF",
+                         fill=GRIS, font=(self.app.fam, 9))
+        self.create_window(cx - px(8), cy + px(28), anchor="e", window=self.btn)
+        self.create_window(cx + px(8), cy + px(28), anchor="w", window=self.lnk)
+
+
+class TransicionCRT:
+    """Encendido de CRT al entrar en el modo retro (unos 600 ms): la ventana se cubre de negro,
+    queda una línea clara en el medio y se abre hacia arriba y hacia abajo dejando ver el
+    fósforo. Se mide con el reloj (no con la cantidad de cuadros), así que en una PC lenta
+    dura lo mismo."""
+
+    DURACION_MS = 600
+
+    def __init__(self, app):
+        self.app = app
+        self.vivo = True
+        self.arriba = tk.Canvas(app, background="#000000", highlightthickness=0)
+        self.abajo = tk.Canvas(app, background="#000000", highlightthickness=0)
+        self.borde1 = tk.Frame(app, background="#eaffe6")
+        self.borde2 = tk.Frame(app, background="#eaffe6")
+        self.widgets = (self.arriba, self.abajo, self.borde1, self.borde2)
+        self.dibujar(0.0)
+        app.update_idletasks()
+
+    def dibujar(self, t):
+        a, h = self.app.winfo_width(), self.app.winfo_height()
+        mitad = h / 2
+        if t < 0.2:
+            abierto = 1.0
+        else:
+            u = (t - 0.2) / 0.8
+            abierto = 1.0 + mitad * (1 - (1 - u) ** 3)
+        cima, fondo = int(mitad - abierto), int(mitad + abierto)
+        self.arriba.place(x=0, y=0, width=a, height=max(cima - 2, 0))
+        self.abajo.place(x=0, y=fondo + 2, width=a, height=max(h - fondo - 2, 0))
+        if t < 0.9:
+            color = "#eaffe6" if t < 0.45 else "#a8ff9a"
+            for borde, y in ((self.borde1, cima - 2), (self.borde2, fondo)):
+                borde.configure(background=color)
+                borde.place(x=0, y=max(y, 0), width=a, height=2)
+        else:
+            self.borde1.place_forget()
+            self.borde2.place_forget()
+        for w in self.widgets:
+            tk.Misc.lift(w)
+
+    def iniciar(self, al_terminar):
+        self.al_terminar = al_terminar
+        self.inicio = time.time()
+        self._paso()
+
+    def _paso(self):
+        if not self.vivo:
+            return
+        t = (time.time() - self.inicio) * 1000 / self.DURACION_MS
+        if t >= 1:
+            return self.terminar()
+        try:
+            self.dibujar(t)
+            self.app.after(25, self._paso)
+        except tk.TclError:
+            self.vivo = False
+
+    def terminar(self):
+        if not self.vivo:
+            return
+        self.vivo = False
+        try:
+            for w in self.widgets:
+                w.destroy()
+        except tk.TclError:
+            pass
+        self.al_terminar()
+
+
 class App(_BaseTk):
     ARRANQUE = True  # secuencia de arranque (las pruebas la apagan)
 
+    ESCALA_FORZADA = None  # solo para las pruebas: escala de la interfaz (1.0 = 96 ppp)
+
     def __init__(self):
         registrar_fuentes()
+        declarar_dpi()
         super().__init__()
         self.title("PDF Master")
-        self.minsize(860, 620)
-        self.geometry(f"920x{max(620, min(760, self.winfo_screenheight() - 90))}")
-        self.configure(background=BG)
-        barra_oscura(self)
         self.cfg = cargar_config()
+        self.tema = cargar_tema(self.cfg)  # la paleta, antes de armar nada
+        if self.ESCALA_FORZADA:
+            self.tk.call("tk", "scaling", self.ESCALA_FORZADA * 96 / 72)
+        self._scaling_sistema = float(self.tk.call("tk", "scaling"))
+        self._aplicar_escala()
+        fuentes_modernas(self)             # (las del sistema, antes de que retro toque las de Tk)
         self.cola = queue.Queue()
         self.archivos = []
         self.rangos = {}
@@ -5293,14 +5668,18 @@ class App(_BaseTk):
         self.arranque = None
         self.hackeo = None
         self.crt = None
+        self.transicion = None
+        self._dnd_probado = False
+        self._ok_n, self._actual, self._hay_max = 0, "", False
+        self._alto_cabecera, self._alto_fila = None, 32
+        self._historial = []  # lo escrito en el registro: (texto, etiqueta)
+        self._secreto = []    # últimas teclas (para el código escondido)
         self._listo = False  # True cuando termina de armarse (para no narrar el arranque)
         import random
         self.azar = random.Random()
-        self.guion = Guion(self.azar)
-        self.efectos = modo_efectos(self.cfg)
         self.v_doctor = tk.BooleanVar(value=self.cfg.get("doctor", True) is not False)
         self.ultima_accion = time.time()  # último toque real del operador (teclas o clics)
-        self.doctor = DrFosforo(self)
+        self._poner_tema_retro(self.tema == "retro")
         self.sesion = f"{self.azar.randrange(16 ** 4):04X}-{self.azar.randrange(16 ** 4):04X}"
         self.expediente = ""
         self.reglas = list(self.cfg.get("reglas", []))
@@ -5339,31 +5718,117 @@ class App(_BaseTk):
         self.v_acc_carpeta = tk.StringVar()
         self.v_vig = tk.StringVar(value="Vigilancia detenida")
 
-        self._estilo()
-        self._menu()
-        self._armar()
-        self._estado_lo()
+        self.v_apariencia = tk.StringVar(value=apariencia_de(self.cfg))
+        self._construir()
+        self._tamano_inicial()
         for var in (self.v_salida_modo, self.v_salida_otra, self.v_fusionar, self.v_nombre):
             var.trace_add("write", lambda *a: self._actualizar_destino())
-        self._alternar_fusion()
-        self._actualizar_destino()
         self.protocol("WM_DELETE_WINDOW", self._salir)
         self.bind("<Control-a>", lambda e: self.marcar_todos() if self.focus_get() is self.tabla else None)
         self.bind("<Control-o>", lambda e: self.elegir_archivos())
         self.bind("<Control-Return>", lambda e: self.convertir())
         self.bind("<Escape>", lambda e: self._ocultar_efectos())
+        self.bind("<Key>", self._tecla_secreta, add="+")
         for secuencia in ("<Key>", "<Button-1>"):
             self.bind_all(secuencia, self._toque, add="+")
         for var in (self.v_salida_modo, self.v_salida_otra):
             var.trace_add("write", lambda *a: self._narrar_destino())
         self.after(150, self._sondear)
+        self._arrancar_retro()
+
+    def _aplicar_escala(self):
+        """Moderno: sigue la escala de la pantalla. Retro: es de píxeles fijos, así que se queda
+        en 96 ppp (nítido igual, pero sin crecer)."""
+        if self.tema == "retro":
+            self.tk.call("tk", "scaling", 96 / 72)
+            ESCALA[0] = 1.0
+        else:
+            self.tk.call("tk", "scaling", self._scaling_sistema)
+            ESCALA[0] = max(1.0, round(self._scaling_sistema / (96 / 72), 2))
+        self.escala = ESCALA[0]
+
+    def _tamano_inicial(self):
+        """Tamaño y mínimo de la ventana. Moderno: la tabla muestra al menos 6 filas enteras (con
+        Unir cerrado), sin pasarse de la pantalla; el mínimo garantiza 3 filas y las acciones."""
+        ancho = min(px(920), self.winfo_screenwidth())
+        if self.tema == "retro":
+            alto = max(620, min(760, self.winfo_screenheight() - 90))
+        else:
+            alto = min(self._alto_para(6), self.winfo_screenheight() - px(80))
+        self.geometry(f"{ancho}x{alto}")
+        self._poner_minimos()
+
+    def _poner_minimos(self):
+        if self.tema == "retro":
+            self.minsize(860, 620)
+        else:
+            self.minsize(min(px(860), self.winfo_screenwidth()),
+                         min(self._alto_para(3), self.winfo_screenheight() - px(80)))
+
+    def _medidas_tabla(self):
+        """(alto de fila, alto de la cabecera) de la tabla del tema moderno. La fila sale de la
+        fuente (nunca corta el texto) y no baja de 32 px de diseño."""
+        if self._alto_cabecera is None:
+            import tkinter.font as tkfont
+            linea = tkfont.Font(root=self, family=self.fam, size=10).metrics("linespace")
+            self._alto_fila = max(px(32), linea + px(12))
+            ttk.Style(self).configure("Treeview", rowheight=self._alto_fila)
+            self.tabla.configure(height=1)
+            self.update_idletasks()
+            self._alto_cabecera = max(self.tabla.winfo_reqheight() - self._alto_fila, px(20))
+        return self._alto_fila, self._alto_cabecera
+
+    def _alto_para(self, filas):
+        """Alto de ventana (tema moderno) para que la tabla muestre esa cantidad de filas y las
+        acciones de la lista queden a la vista."""
+        fila, cab = self._medidas_tabla()
+        self.update_idletasks()
+        en_lista = bool(self.fr_lista.winfo_manager())
+        if not en_lista:
+            self._mostrar_vacio(False)
+            self.update_idletasks()
+        marco = self.fr_lista.winfo_reqheight() + 2
+        total = self.winfo_reqheight()
+        if not en_lista:
+            self._mostrar_vacio(True)
+        # + una línea de reserva: el texto de destino ocupa más renglones cuando hay archivos
+        return total - max(px(180), marco) + marco + cab + filas * fila + px(20)
+
+    def _poner_tema_retro(self, retro):
+        """Lo satírico solo existe en el tema retro: en moderno no se crea nada de esto."""
+        if retro:
+            self.guion = Guion(self.azar)
+            self.efectos = modo_efectos(self.cfg)
+            self.doctor = DrFosforo(self)
+        else:
+            self.guion = self.doctor = None
+            self.efectos = "apagados"
+
+    def _construir(self):
+        """Arma la ventana principal con el tema actual (la paleta ya está cargada)."""
+        self._listo = False
+        self.configure(background=BG)
+        barra_oscura(self)
+        self._estilo()
+        self._menu()
+        self._armar()
+        self._estado_lo()
+        self._alternar_fusion()
+        self._actualizar_destino()
         self._preparar_dnd()
-        self.after(1000, self._tic)
-        self._programar_reposo()
+        if self.tema == "retro":
+            self.after(1000, self._tic)
+            self._programar_reposo()
         self._listo = True
-        if self.efectos != "apagados":
-            self.crt = PantallaCRT.crear(self)
-        self.decir_accion("listo")
+        if self.tema == "retro":
+            if self.efectos != "apagados":
+                self.crt = PantallaCRT.crear(self)
+            self.decir_accion("listo")
+
+    def _arrancar_retro(self):
+        """Secuencia de arranque (con PIN) y saludo del Dr. Fósforo. Solo en el tema retro."""
+        if self.tema != "retro":
+            return
         if self.efectos == "completos" and self.ARRANQUE:
             self.arranque = Arranque(self)
         else:
@@ -5372,11 +5837,112 @@ class App(_BaseTk):
     def _toque(self, e=None):
         self.ultima_accion = time.time()
 
+    # --------------------------------------------------------- cambio de tema
+    CODIGO_KONAMI = ["Up", "Up", "Down", "Down", "Left", "Right", "Left", "Right", "b", "a"]
+    _SIN_EFECTO = ("Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Caps_Lock",
+                   "ISO_Level3_Shift", "Meta_L", "Meta_R", "Super_L", "Super_R", "Num_Lock",
+                   "dead_acute", "dead_diaeresis", "Mode_switch")
+
+    def _tecla_secreta(self, e):
+        """El código escondido: el de Konami o una palabra. Se ignora al escribir en un campo."""
+        if self.transicion or self.trabajando:
+            return
+        if isinstance(e.widget, (tk.Entry, tk.Text, ttk.Entry, ttk.Combobox, tk.Spinbox)):
+            self._secreto = []
+            return
+        tecla = e.keysym
+        if tecla in self._SIN_EFECTO:
+            return
+        if tecla in ("oacute", "Oacute"):
+            tecla = "o"
+        elif len(tecla) == 1:
+            tecla = tecla.lower()
+        self._secreto = (self._secreto + [tecla])[-12:]
+        palabra = "".join(t if len(t) == 1 else "#" for t in self._secreto)
+        if self.tema == "moderno":
+            if self._secreto[-10:] == self.CODIGO_KONAMI or palabra.endswith("fosforo"):
+                self._secreto = []
+                self.cambiar_tema("retro", transicion=True)
+        elif self._secreto[-10:] == self.CODIGO_KONAMI or palabra.endswith("moderno"):
+            self._secreto = []
+            self.cambiar_tema("moderno")
+
+    def cambiar_tema(self, nombre, transicion=False):
+        """Guarda el tema y reconstruye la ventana principal (y cierra las secundarias),
+        conservando la lista de archivos, los rangos y las opciones. En moderno no queda nada
+        de lo satírico; en retro vuelve la secuencia de arranque."""
+        if nombre not in TEMAS or self.transicion:
+            return
+        self.cfg["tema"] = nombre
+        guardar_config(self.cfg)
+        seleccion = self._marcados_idx()
+        log_abierto = self.log_visible
+        barra = (self.barra.cget("maximum"), self.barra.cget("value"))
+        # apagar lo del tema anterior
+        for capa in (self.teatro, self.arranque, self.hackeo):
+            if capa:
+                capa.cerrar()
+        self.teatro = self.arranque = self.hackeo = None
+        if self.crt:
+            self.crt.cerrar()
+            self.crt = None
+        if self.doctor:
+            self.doctor.callar()
+        cubierta = TransicionCRT(self) if transicion and nombre == "retro" else None
+        for tarea in self.tk.splitlist(self.tk.call("after", "info")):
+            try:
+                self.tk.call("after", "cancel", tarea)
+            except tk.TclError:
+                pass
+        conservar = {str(w) for w in cubierta.widgets} if cubierta else set()
+        for w in list(self.winfo_children()):
+            if str(w) not in conservar:
+                w.destroy()
+        self._win_herr = self._win_auto = self._win_esc = self._win_md = None
+        self.tema = cargar_tema(self.cfg)
+        self._aplicar_escala()
+        self._poner_tema_retro(self.tema == "retro")
+        if self.tema == "retro" and cubierta:
+            self.doctor.hallazgo = True
+        self.v_apariencia.set(apariencia_de(self.cfg))
+        self._sis_tarea = None
+        self._alto_cabecera = None
+        self._construir()
+        self._poner_minimos()
+        if self.archivos:
+            self._llenar_lista(seleccion)
+        if self.ultima_fusion:
+            self.btn_fusion.pack(side="left", padx=(8, 0))
+        self.barra.config(maximum=barra[0], value=barra[1])
+        if self.trabajando:
+            self.btn_conv.config(state="disabled")
+            if self.tema == "moderno":
+                self.barra.mostrar(True)
+        self._restaurar_log(log_abierto)
+        self.after(150, self._sondear)
+        if cubierta:
+            self.transicion = cubierta
+            cubierta.iniciar(self._fin_transicion)
+        else:
+            self._arrancar_retro()
+
+    def _fin_transicion(self):
+        self.transicion = None
+        self._arrancar_retro()
+
+    def _restaurar_log(self, visible):
+        for texto, tag in self._historial:
+            self._escribir_log(texto, tag)
+        if visible:
+            self._alternar_log()
+
     # ------------------------------------------------------------------ estilo
     def _estilo(self):
+        if self.tema == "moderno":
+            return self._estilo_moderno()
         import tkinter.font as tkfont
         titulo, texto = elegir_fuentes(self)
-        self.fam, self.fam_titulo = texto, titulo
+        self.fam, self.fam_titulo, self.fam_mono = texto, titulo, texto
         for nombre in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
             try:
                 tkfont.nametofont(nombre).configure(family=texto, size=10)
@@ -5476,6 +6042,8 @@ class App(_BaseTk):
 
     def _menu(self):
         """Menú 'MÁS' (se abre desde el botón del encabezado)."""
+        if self.tema == "moderno":
+            return self._menu_moderno()
         mas = tk.Menu(self, tearoff=0)
         mas.add_command(label="  Herramientas PDF (dividir, comprimir, eliminar páginas)…  ",
                         command=self.abrir_herramientas)
@@ -5497,6 +6065,8 @@ class App(_BaseTk):
         sub.add_checkbutton(label="  Dr. Fósforo (la IA del sótano)  ", variable=self.v_doctor,
                             command=self._cambiar_doctor)
         mas.add_cascade(label="  Efectos visuales", menu=sub)
+        mas.add_separator()
+        mas.add_command(label="  Volver al modo normal  ", command=lambda: self.cambiar_tema("moderno"))
         self.menu_mas = mas
 
     def _abrir_menu(self):
@@ -5507,6 +6077,8 @@ class App(_BaseTk):
 
     def _cursor(self, encendido=True):
         """Cursor de terminal junto al título: titila solo mientras se trabaja."""
+        if self.tema != "retro":
+            return
         if self.trabajando and self.efectos != "apagados":
             self.enc.cursor(encendido)
             self.after(530, self._cursor, not encendido)
@@ -5522,6 +6094,8 @@ class App(_BaseTk):
         return f
 
     def _armar(self):
+        if self.tema == "moderno":
+            return self._armar_moderno()
         cont = ttk.Frame(self, padding=(26, 14, 26, 16))
         cont.pack(fill="both", expand=True)
 
@@ -5670,6 +6244,347 @@ class App(_BaseTk):
         self.fr_accion.pack_configure(after=self.fr_estado)
         medio.pack(fill="both", expand=True)
 
+    # ------------------------------------------------------------- tema moderno
+    def semi(self, tam):
+        """Fuente seminegrita del tema moderno (Segoe UI Semibold si existe; si no, negrita)."""
+        _, _, semi = fuentes_modernas(self)
+        return (semi, tam) if semi else (self.fam, tam, "bold")
+
+    def txt_unir(self):
+        return "Unir en un solo PDF" if self.tema == "moderno" else "Unir todo en un solo PDF"
+
+    def _estilo_moderno(self):
+        import tkinter.font as tkfont
+        ui, mono, _ = fuentes_modernas(self)
+        self.fam = self.fam_titulo = ui
+        self.fam_mono = mono
+        for nombre in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
+            try:
+                tkfont.nametofont(nombre).configure(family=ui, size=10)
+            except tk.TclError:
+                pass
+        st = ttk.Style(self)
+        try:  # un tema propio (hijo de clam): así los cambios no pasan al tema retro
+            if "moderno" not in st.theme_names():
+                st.theme_create("moderno", parent="clam")
+            st.theme_use("moderno")
+        except tk.TclError:
+            pass
+        S = self.semi
+        st.configure(".", background=BG, foreground=FG, bordercolor=LINEA, focuscolor=BG,
+                     lightcolor=BG, darkcolor=BG, troughcolor=LINEA, fieldbackground=PANEL,
+                     selectbackground=ACENTO_OSC, selectforeground=FG, insertcolor=FG,
+                     font=(ui, 10))
+        # fondos: la ventana (BG) y las tarjetas (PANEL, con el prefijo «Card»)
+        for prefijo, fondo in (("", BG), ("Card", PANEL)):
+            st.configure(prefijo + ".TFrame" if prefijo else "TFrame", background=fondo)
+            st.configure(prefijo + ".TLabel" if prefijo else "TLabel", background=fondo,
+                         foreground=FG, font=(ui, 10))
+            st.configure(prefijo + "Muted.TLabel" if prefijo else "Muted.TLabel", background=fondo,
+                         foreground=GRIS, font=(ui, 10))
+            st.configure(prefijo + "Section.TLabel" if prefijo else "Section.TLabel",
+                         background=fondo, foreground=FG, font=S(11))
+            for w in ("TCheckbutton", "TRadiobutton"):
+                n = f"{prefijo}.{w}" if prefijo else w
+                self._indicadores(st, n, w[1:], fondo)
+                st.configure(n, background=fondo, foreground=FG, indicatorbackground=PANEL,
+                             indicatorforeground=TINTA, upperbordercolor=LINEA2,
+                             lowerbordercolor=LINEA2, indicatormargin=(0, 0, px(8), 0),
+                             padding=(0, px(4)), focuscolor=fondo, font=(ui, 10))
+                st.map(n, background=[("active", fondo)], foreground=[("active", FG)],
+                       indicatorbackground=[("selected", ACENTO), ("pressed", PANEL2)],
+                       upperbordercolor=[("selected", ACENTO), ("active", ACENTO)],
+                       lowerbordercolor=[("selected", ACENTO), ("active", ACENTO)])
+            # texto del botón de la tarjeta o de la ventana: acento (terciario) o discreto
+            for nombre, color, hover in (("Link", ACENTO, ACENTO2), ("Quiet", GRIS, FG)):
+                n = f"{prefijo}{nombre}.TButton"
+                st.configure(n, background=fondo, foreground=color, bordercolor=fondo,
+                             lightcolor=fondo, darkcolor=fondo, padding=(px(4), px(3)), focuscolor=fondo,
+                             relief="flat", font=(ui, 10), width=0)
+                st.map(n, foreground=[("disabled", GRIS), ("active", hover)],
+                       background=[("active", fondo)], bordercolor=[("active", fondo)],
+                       lightcolor=[("active", fondo)], darkcolor=[("active", fondo)])
+        for prefijo, fondo in (("", BG), ("Card", PANEL)):
+            st.configure(prefijo + "Chico.TLabel", background=fondo, foreground=GRIS, font=(ui, 9))
+        st.configure("Error.TLabel", foreground=ROJO)
+        self._indicadores(st, "CardTitulo.TCheckbutton", "Checkbutton", PANEL)
+        st.configure("CardTitulo.TCheckbutton", background=PANEL, foreground=FG, padding=(0, px(4)),
+                     focuscolor=PANEL, font=S(11))
+        st.map("CardTitulo.TCheckbutton", background=[("active", PANEL)],
+               foreground=[("active", FG)])
+        st.configure("Title.TLabel", font=S(20), foreground=FG)
+        st.configure("Faint.TLabel", font=(ui, 9), foreground=GRIS)
+        # botones: secundario (borde suave) y principal (relleno con el acento)
+        st.configure("TButton", background=PANEL, foreground=FG, bordercolor=LINEA2,
+                     lightcolor=PANEL, darkcolor=PANEL, borderwidth=1, relief="solid",
+                     padding=(px(14), px(6)), focuscolor=PANEL, font=(ui, 10), width=0)
+        st.map("TButton", background=[("disabled", BG), ("pressed", LINEA), ("active", PANEL2)],
+               bordercolor=[("disabled", LINEA), ("active", GRIS)],
+               foreground=[("disabled", GRIS)],
+               lightcolor=[("active", PANEL2)], darkcolor=[("active", PANEL2)])
+        st.configure("Accent.TButton", background=ACENTO, foreground=TINTA, bordercolor=ACENTO,
+                     lightcolor=ACENTO, darkcolor=ACENTO, font=S(10), padding=(px(24), px(8)),
+                     focuscolor=ACENTO, relief="solid", width=0)
+        st.map("Accent.TButton",
+               background=[("disabled", LINEA), ("pressed", ACENTO3), ("active", ACENTO2)],
+               bordercolor=[("disabled", LINEA), ("pressed", ACENTO3), ("active", ACENTO2)],
+               lightcolor=[("disabled", LINEA), ("pressed", ACENTO3), ("active", ACENTO2)],
+               darkcolor=[("disabled", LINEA), ("pressed", ACENTO3), ("active", ACENTO2)],
+               foreground=[("disabled", GRIS)])
+        # lista
+        st.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG,
+                     rowheight=px(32), borderwidth=0, lightcolor=PANEL, darkcolor=PANEL,
+                     bordercolor=PANEL, font=(ui, 10))
+        st.map("Treeview", background=[("selected", ACENTO_OSC)], foreground=[("selected", FG)])
+        st.configure("Treeview.Heading", background=PANEL, foreground=GRIS, relief="flat",
+                     bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL, font=(ui, 9),
+                     padding=(px(2), px(6)))
+        st.map("Treeview.Heading", background=[("active", PANEL)], foreground=[("active", FG)])
+        st.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+            ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
+        st.layout("Horizontal.TScrollbar", [("Horizontal.Scrollbar.trough", {"sticky": "ew", "children": [
+            ("Horizontal.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
+        for orient in ("Vertical", "Horizontal"):
+            n = f"{orient}.TScrollbar"
+            st.configure(n, background=LINEA2, troughcolor=PANEL, bordercolor=PANEL,
+                         lightcolor=LINEA2, darkcolor=LINEA2, gripcount=0, arrowsize=px(8), relief="flat")
+            st.map(n, background=[("active", GRIS)], lightcolor=[("active", GRIS)],
+                   darkcolor=[("active", GRIS)])
+        st.configure("Horizontal.TProgressbar", troughcolor=LINEA, background=ACENTO,
+                     bordercolor=LINEA, lightcolor=ACENTO, darkcolor=ACENTO, thickness=px(4))
+        # campos
+        st.configure("TEntry", fieldbackground=PANEL, foreground=FG, bordercolor=LINEA2,
+                     lightcolor=PANEL, darkcolor=PANEL, insertcolor=FG, padding=px(6))
+        st.map("TEntry", bordercolor=[("focus", ACENTO)], lightcolor=[("focus", ACENTO)],
+               darkcolor=[("focus", ACENTO)])
+        st.configure("TCombobox", fieldbackground=PANEL, background=PANEL, foreground=FG,
+                     bordercolor=LINEA2, lightcolor=PANEL, darkcolor=PANEL, arrowcolor=GRIS,
+                     padding=px(5))
+        st.map("TCombobox", fieldbackground=[("readonly", PANEL)], foreground=[("readonly", FG)],
+               background=[("active", PANEL2), ("readonly", PANEL)],
+               selectbackground=[("readonly", PANEL)], selectforeground=[("readonly", FG)],
+               bordercolor=[("focus", ACENTO), ("active", GRIS)])
+        self.option_add("*TCombobox*Listbox.background", PANEL)
+        self.option_add("*TCombobox*Listbox.foreground", FG)
+        self.option_add("*TCombobox*Listbox.selectBackground", ACENTO_OSC)
+        self.option_add("*TCombobox*Listbox.selectForeground", FG)
+        self.option_add("*TCombobox*Listbox.font", (ui, 10))
+        for clave, valor in (("background", PANEL), ("foreground", FG),
+                             ("activeBackground", ACENTO_OSC), ("activeForeground", FG),
+                             ("selectColor", ACENTO), ("relief", "flat"), ("activeBorderWidth", 0),
+                             ("borderWidth", 1), ("font", (ui, 10))):
+            self.option_add(f"*Menu.{clave}", valor)
+
+    def _indicadores(self, st, estilo, clase, fondo):
+        """Casilla u opción redonda del tema moderno, dibujadas (con bordes suaves) en vez de
+        las del tema clam: una imagen por estado, mezclada con el color de fondo."""
+        self._n_ind = getattr(self, "_n_ind", 0) + 1
+        nombre = f"indicador{self._n_ind}"
+        f = ESCALA[0]
+        marcado = tk.PhotoImage(master=self, width=round(26 * f), height=round(18 * f))
+        vacio = tk.PhotoImage(master=self, width=round(26 * f), height=round(18 * f))
+        paleta = (LINEA2, PANEL, ACENTO, TINTA)
+        for img, on in ((vacio, False), (marcado, True)):
+            img.put(_filas_indicador(clase == "Radiobutton", on, fondo, f, paleta))
+        self._imgs_ind = getattr(self, "_imgs_ind", []) + [vacio, marcado]  # que no las borre Python
+        st.element_create(nombre, "image", vacio, ("selected", marcado), sticky="w")
+        st.layout(estilo, [(clase + ".padding", {"sticky": "nswe", "children": [
+            (nombre, {"side": "left", "sticky": ""}),
+            (clase + ".focus", {"side": "left", "sticky": "w", "children": [
+                (clase + ".label", {"sticky": "nswe"})]})]})])
+
+    def _menu_moderno(self):
+        mas = tk.Menu(self, tearoff=0)
+        mas.add_command(label="Herramientas PDF (dividir, comprimir, eliminar páginas)…",
+                        command=self.abrir_herramientas)
+        mas.add_command(label="Escanear fotos a PDF…", command=self.abrir_escaner)
+        mas.add_command(label="Abrir un Markdown (.md)…", command=self.abrir_markdown)
+        mas.add_command(label="Carpetas automáticas…", command=self.abrir_auto)
+        mas.add_separator()
+        mas.add_command(label="Enviar los PDF a PDFsam…", command=self.enviar_pdfsam)
+        mas.add_separator()
+        sub = tk.Menu(mas, tearoff=0)
+        for valor, texto in (("auto", "Automática (la del sistema)"), ("claro", "Clara"),
+                             ("oscuro", "Oscura")):
+            sub.add_radiobutton(label=texto, value=valor, variable=self.v_apariencia,
+                                command=self._cambiar_apariencia)
+        mas.add_cascade(label="Apariencia", menu=sub)
+        self.menu_mas = mas
+
+    def _cambiar_apariencia(self):
+        self.cfg["apariencia"] = self.v_apariencia.get()
+        self.cambiar_tema("moderno")
+
+    def _tarjeta(self, padre, pad=20):  # pad en píxeles de diseño
+        """Tarjeta del tema moderno: superficie con borde de 1 px. Devuelve (marco, interior)."""
+        marco = tk.Frame(padre, background=PANEL, highlightbackground=LINEA,
+                         highlightcolor=LINEA, highlightthickness=1)
+        interior = ttk.Frame(marco, style="Card.TFrame", padding=px(pad))
+        interior.pack(fill="both", expand=True)
+        return marco, interior
+
+    def _armar_moderno(self):
+        ui = self.fam
+        cont = ttk.Frame(self, padding=(px(28), px(20), px(28), px(16)))
+        cont.pack(fill="both", expand=True)
+        # --- encabezado
+        enc = ttk.Frame(cont)
+        enc.pack(fill="x")
+        tit = ttk.Frame(enc)
+        tit.pack(side="left")
+        ttk.Label(tit, text="PDF Master", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(tit, text="Convertí Word y PowerPoint a PDF, o uní todo en un solo archivo.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(px(2), 0))
+        self.btn_mas = ttk.Button(enc, text="Más", command=self._abrir_menu)
+        self.btn_mas.pack(side="right", anchor="n")
+
+        # --- pie: progreso, estado y el botón principal (se empaqueta antes que el medio)
+        self.fr_estado = pie = ttk.Frame(cont)
+        pie.pack(side="bottom", fill="x", pady=(px(14), 0))
+        self.barra = BarraFina(pie)
+        self.barra.pack(fill="x")
+        self.fr_accion = fila = ttk.Frame(pie)
+        fila.pack(fill="x", pady=(px(12), 0))
+        self.btn_conv = ttk.Button(fila, text="Convertir a PDF", style="Accent.TButton",
+                                   command=self.convertir)
+        self.btn_conv.pack(side="right")
+        self.btn_detalles = ttk.Button(fila, text="Ver detalles", style="Link.TButton",
+                                       command=self._alternar_log)
+        self.btn_detalles.pack(side="right", padx=(0, px(16)))
+        self.lbl_status = ttk.Label(fila, textvariable=self.v_status, style="Muted.TLabel",
+                                    wraplength=px(520), justify="left")
+        self.lbl_status.pack(side="left")
+        fila.bind("<Configure>", lambda e: self.lbl_status.configure(
+            wraplength=max(e.width - px(380), px(160))))
+
+        # --- registro (oculto hasta pedir los detalles)
+        self.log_visible = False
+        self.fr_log = ttk.Frame(cont)
+        marco_log = tk.Frame(self.fr_log, background=PANEL, highlightbackground=LINEA,
+                             highlightthickness=1)
+        marco_log.pack(fill="x")
+        self.log = tk.Text(marco_log, height=6, state="disabled", wrap="word", background=PANEL,
+                           foreground=GRIS, insertbackground=FG, selectbackground=ACENTO_OSC,
+                           selectforeground=FG, relief="flat", highlightthickness=0, padx=px(12),
+                           pady=px(10), font=(self.fam_mono, 9))
+        self.log.tag_configure("ok", foreground=VERDE)
+        self.log.tag_configure("error", foreground=ROJO)
+        self.log.pack(fill="x")
+        ttk.Button(self.fr_log, text="Copiar detalles", style="Link.TButton",
+                   command=self.copiar_registro).pack(anchor="e")
+
+        # --- medio: la lista es lo único que se estira o se achica
+        self.medio = medio = ttk.Frame(cont)
+        medio.columnconfigure((0, 1), weight=1, uniform="tarjetas")
+        medio.rowconfigure(0, weight=1, minsize=px(180))
+        marco, zona = self._tarjeta(medio, pad=0)
+        marco.grid(row=0, column=0, columnspan=2, sticky="nsew", pady=(px(16), 0))
+        self.vacio = ZonaSoltar(zona, self)
+        self.btn_agregar = self.vacio.btn
+        self.fr_lista = ttk.Frame(zona, style="Card.TFrame", padding=(px(20), px(12), px(20), px(6)))
+        top = ttk.Frame(self.fr_lista, style="Card.TFrame")
+        top.pack(fill="x")
+        ttk.Label(top, text="Archivos", style="CardSection.TLabel").pack(side="left")
+        ttk.Label(top, textvariable=self.v_estado, style="CardMuted.TLabel"
+                  ).pack(side="left", padx=(px(10), 0))
+        ttk.Button(top, text="Agregar carpeta", style="CardLink.TButton", command=self.elegir
+                   ).pack(side="right")
+        ttk.Button(top, text="Agregar archivos", style="CardLink.TButton",
+                   command=self.elegir_archivos).pack(side="right", padx=(0, px(14)))
+        tk.Frame(self.fr_lista, background=LINEA, height=1).pack(fill="x", pady=(px(10), 0))
+        # acciones de la lista: se empaquetan antes que la tabla, así nunca quedan cortadas
+        self.fr_acciones = fb = ttk.Frame(self.fr_lista, style="Card.TFrame")
+        fb.pack(side="bottom", fill="x", pady=(px(4), 0))
+        for texto, cmd in (("Vaciar", self.vaciar), ("Quitar", self.quitar),
+                           ("Bajar", lambda: self.mover(1)), ("Subir", lambda: self.mover(-1)),
+                           ("Ordenar", self.ordenar), ("Marcar todos", self.marcar_todos)):
+            ttk.Button(fb, text=texto, style="CardQuiet.TButton", command=cmd
+                       ).pack(side="right", padx=(px(8), 0))
+        # la tabla va en un marco de alto exacto: siempre filas enteras, nunca una partida
+        self.fr_tabla = tk.Frame(self.fr_lista, background=PANEL)
+        self.fr_tabla.pack(fill="both", expand=True)
+        cuerpo = tk.Frame(self.fr_tabla, background=PANEL)
+        self.cuerpo_tabla = cuerpo
+        cols = ("nombre", "tipo", "pags", "tam", "rango")
+        self.tabla = ttk.Treeview(cuerpo, columns=cols, show="headings", selectmode="extended",
+                                  height=1)
+        for c, txt, w, anc in (("nombre", "Archivo", px(300), "w"), ("tipo", "Tipo", px(100), "w"),
+                               ("pags", "Páginas", px(90), "e"), ("tam", "Tamaño", px(90), "e"),
+                               ("rango", "Páginas a usar", px(140), "w")):
+            self.tabla.heading(c, text=txt, anchor=anc)
+            self.tabla.column(c, width=w, anchor=anc, stretch=(c == "nombre"))
+        sb = ttk.Scrollbar(cuerpo, command=self.tabla.yview)
+        self.tabla.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.tabla.pack(side="left", fill="both", expand=True)
+        self.tabla.bind("<<TreeviewSelect>>", lambda e: self._contar())
+        self.tabla.bind("<Double-1>", self._doble_clic)
+        self._alto_cabecera = None
+        self.fr_tabla.bind("<Configure>", lambda e: self._ajustar_tabla(e.height))
+        self.vacio.pack(fill="both", expand=True, padx=px(20), pady=px(20))
+
+        # --- dónde guardar (columna izquierda)
+        marco, c = self._tarjeta(medio, pad=16)
+        marco.grid(row=1, column=0, sticky="nsew", pady=(px(16), 0), padx=(0, px(8)))
+        cab = ttk.Frame(c, style="Card.TFrame")
+        cab.pack(fill="x")
+        ttk.Label(cab, text="Dónde guardar", style="CardSection.TLabel").pack(side="left")
+        ttk.Button(cab, text="Elegir carpeta…", style="CardLink.TButton",
+                   command=self.elegir_salida).pack(side="right")
+        fs = ttk.Frame(c, style="Card.TFrame")
+        fs.pack(fill="x", pady=(px(6), 0))
+        for texto, valor in (("Junto al original", "junto"), ("Subcarpeta", "subcarpeta"),
+                             ("Otra carpeta", "otra")):
+            ttk.Radiobutton(fs, text=texto, value=valor, variable=self.v_salida_modo,
+                            command=self._radio_otra if valor == "otra" else None,
+                            style="Card.TRadiobutton").pack(side="left", padx=(0, px(4)))
+        fd = ttk.Frame(c, style="Card.TFrame")
+        fd.pack(fill="x", pady=(px(6), 0))
+        fa = ttk.Frame(fd, style="Card.TFrame")
+        fa.pack(side="right", anchor="n")
+        self.btn_abrir = ttk.Button(fa, text="Abrir carpeta", style="CardLink.TButton",
+                                    command=self.abrir_carpeta)
+        self.btn_abrir.pack(side="left")
+        self.btn_fusion = ttk.Button(fa, text="Abrir el PDF unido", style="CardLink.TButton",
+                                     command=self.abrir_fusion)
+        ttk.Label(fd, textvariable=self.v_destino, style="CardMuted.TLabel", justify="left",
+                  wraplength=px(250)).pack(side="left", anchor="w")
+        fo = ttk.Frame(c, style="Card.TFrame")
+        fo.pack(fill="x", pady=(px(6), 0))
+        ttk.Checkbutton(fo, text="Abrir al terminar", variable=self.v_abrir,
+                        style="Card.TCheckbutton").pack(side="left")
+        ttk.Checkbutton(fo, text="Reemplazar si ya existe", variable=self.v_sobrescribir,
+                        style="Card.TCheckbutton").pack(side="left", padx=(px(20), 0))
+
+        # --- unir (columna derecha, se despliega)
+        marco, c = self._tarjeta(medio, pad=16)
+        marco.grid(row=1, column=1, sticky="nsew", pady=(px(16), 0), padx=(px(8), 0))
+        c.columnconfigure(0, weight=1)
+        self.chk_fusion = ttk.Frame(c, style="Card.TFrame")
+        self.chk_fusion.grid(row=0, column=0, sticky="ew")
+        ttk.Checkbutton(self.chk_fusion, text=self.txt_unir(), variable=self.v_fusionar,
+                        command=self._alternar_fusion, style="CardTitulo.TCheckbutton"
+                        ).pack(side="left")
+        ttk.Label(self.chk_fusion, text="en el orden de la lista", style="CardMuted.TLabel"
+                  ).pack(side="left", padx=(px(10), 0))
+        self.fr_fusion = ttk.Frame(c, style="Card.TFrame", padding=(0, px(6), 0, 0))
+        self.fr_fusion.grid(row=1, column=0, sticky="ew")
+        a = ttk.Frame(self.fr_fusion, style="Card.TFrame")
+        a.pack(fill="x", pady=(0, px(2)))
+        ttk.Label(a, text="Nombre", style="Card.TLabel").pack(side="left")
+        ttk.Entry(a, textvariable=self.v_nombre, width=22).pack(side="left", padx=px(8))
+        ttk.Label(a, text=".pdf", style="CardMuted.TLabel").pack(side="left")
+        ttk.Checkbutton(self.fr_fusion, variable=self.v_blanco, style="Card.TCheckbutton",
+                        text="Hoja en blanco tras documentos impares").pack(anchor="w")
+        ttk.Checkbutton(self.fr_fusion, variable=self.v_total_par, style="Card.TCheckbutton",
+                        text="Total de páginas par").pack(anchor="w")
+        ttk.Checkbutton(self.fr_fusion, text="Pie de página", variable=self.v_usar_pie,
+                        style="Card.TCheckbutton").pack(anchor="w")
+        ttk.Entry(self.fr_fusion, textvariable=self.v_pie).pack(fill="x", pady=(0, px(2)))
+        ttk.Label(self.fr_fusion, style="CardChico.TLabel",
+                  text="Podés usar [PAGINA] [TOTAL] [ARCHIVO]").pack(anchor="w")
+        medio.pack(fill="both", expand=True)
+
     # ---------------------------------------------------------- ventanas opcionales
     def _ventana(self, attr, titulo, constructor, tam):
         w = getattr(self, attr)
@@ -5679,11 +6594,11 @@ class App(_BaseTk):
             return
         w = tk.Toplevel(self)
         w.title(titulo)
-        w.geometry(tam)
+        geo_ventana(w, *map(int, tam.split("x")))
         w.configure(background=BG)
         barra_oscura(w)
         setattr(self, attr, w)
-        cont = ttk.Frame(w, padding=(22, 14, 22, 16))
+        cont = ttk.Frame(w, padding=(22, 14, 22, 16) if self.tema == "retro" else (28, 24, 28, 22))
         cont.pack(fill="both", expand=True)
         ttk.Label(cont, textvariable=self.v_status, style="Muted.TLabel", wraplength=640
                   ).pack(side="bottom", anchor="w", pady=(8, 0))
@@ -5699,7 +6614,8 @@ class App(_BaseTk):
             w.lift()
             return
         self._win_esc = Escaner(self)
-        self.doctor.reaccionar("escaner_abre")
+        if self.doctor:
+            self.doctor.reaccionar("escaner_abre")
 
     def abrir_markdown(self, ruta=None):
         """Abre el lector (uno solo), con el archivo dado o preguntando cuál."""
@@ -5719,15 +6635,15 @@ class App(_BaseTk):
 
     def _tab_herramientas(self, t):
         pad = {"pady": 5}
-        ttk.Label(t, text="HERRAMIENTAS PDF", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(t, text=tx("HERRAMIENTAS PDF"), style="Title.TLabel").pack(anchor="w")
         ttk.Label(t, style="Muted.TLabel",
                   text="Trabajan sobre PDF. Si no agregás ninguno acá, usan los PDF marcados de la ventana principal."
                   ).pack(anchor="w", pady=(0, 8))
         f1 = ttk.Frame(t)
         f1.pack(fill="x", **pad)
-        ttk.Button(f1, text="[ + AGREGAR PDF ]", command=self.herr_agregar).pack(side="left")
-        ttk.Button(f1, text="[Vaciar]", style="Link.TButton", command=self.herr_vaciar).pack(side="right")
-        ttk.Button(f1, text="[Quitar]", style="Link.TButton", command=self.herr_quitar).pack(side="right", padx=6)
+        ttk.Button(f1, text=tx("[ + AGREGAR PDF ]"), command=self.herr_agregar).pack(side="left")
+        ttk.Button(f1, text=tx("[Vaciar]"), style="Link.TButton", command=self.herr_vaciar).pack(side="right")
+        ttk.Button(f1, text=tx("[Quitar]"), style="Link.TButton", command=self.herr_quitar).pack(side="right", padx=6)
         cuerpo = tk.Frame(t, background=LINEA, padx=1, pady=1)
         cuerpo.pack(fill="both", expand=True, **pad)
         sb = ttk.Scrollbar(cuerpo)
@@ -5748,14 +6664,14 @@ class App(_BaseTk):
                 pass
 
         def bloque(titulo, ayuda):
-            ttk.Label(t, text=titulo.upper(), style="Section.TLabel").pack(anchor="w", pady=(12, 0))
+            ttk.Label(t, text=tx(titulo.upper()), style="Section.TLabel").pack(anchor="w", pady=(12, 0))
             f = ttk.Frame(t)
             f.pack(fill="x")
             if ayuda:
                 ttk.Label(f, text=ayuda, style="Muted.TLabel").pack(anchor="w")
             return f
         f = bloque("Eliminar páginas", "Se abren las miniaturas del PDF elegido y marcás las que sobran.")
-        ttk.Button(f, text="[ ABRIR MINIATURAS… ]", command=self.herr_borrar).pack(anchor="w", pady=4)
+        ttk.Button(f, text=tx("[ ABRIR MINIATURAS… ]"), command=self.herr_borrar).pack(anchor="w", pady=4)
 
         f = bloque("Dividir", None)
         r1 = ttk.Frame(f)
@@ -5768,7 +6684,7 @@ class App(_BaseTk):
         ttk.Radiobutton(r2, text="Por intervalos:", value="rangos", variable=self.v_modo_div).pack(side="left")
         ttk.Entry(r2, textvariable=self.v_rangos_div, width=24).pack(side="left", padx=4)
         ttk.Label(r2, text="partes separadas por ;  (ej.: 1-3;4-7;8-)", style="Muted.TLabel").pack(side="left")
-        ttk.Button(f, text="[ DIVIDIR ]", command=self.herr_dividir).pack(anchor="w", pady=4)
+        ttk.Button(f, text=tx("[ DIVIDIR ]"), command=self.herr_dividir).pack(anchor="w", pady=4)
 
         f = bloque("Comprimir", None)
         r3 = ttk.Frame(f)
@@ -5778,20 +6694,20 @@ class App(_BaseTk):
                      values=["baja", "media", "alta"]).pack(side="left", padx=6)
         ttk.Label(r3, style="Muted.TLabel",
                   text="baja: solo estructura · media: imágenes a 150 dpi · alta: 96 dpi").pack(side="left")
-        ttk.Button(f, text="[ COMPRIMIR ]", command=self.herr_comprimir).pack(anchor="w", pady=4)
+        ttk.Button(f, text=tx("[ COMPRIMIR ]"), command=self.herr_comprimir).pack(anchor="w", pady=4)
         ttk.Label(t, style="Muted.TLabel", text="Los resultados se guardan junto al PDF original, con un nombre nuevo."
                   ).pack(anchor="w", pady=(8, 0))
 
     def _tab_auto(self, t):
-        ttk.Label(t, text="CARPETAS AUTOMÁTICAS", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(t, style="Muted.TLabel", wraplength=700, justify="left",
+        ttk.Label(t, text=tx("CARPETAS AUTOMÁTICAS"), style="Title.TLabel").pack(anchor="w")
+        ttk.Label(t, style="Muted.TLabel", wraplength=px(700), justify="left",
                   text="Cada carpeta vigilada procesa sola lo que le pongas. Los resultados van a "
                        "“salida”, los originales a “procesados” y los que fallan a “con_error”. "
                        "Funciona mientras el programa esté abierto."
                   ).pack(anchor="w", pady=(0, 8))
         r1 = ttk.Frame(t)
         r1.pack(fill="x", pady=2)
-        ttk.Button(r1, text="[ ELEGIR CARPETA… ]", command=self.auto_elegir).pack(side="left")
+        ttk.Button(r1, text=tx("[ ELEGIR CARPETA… ]"), command=self.auto_elegir).pack(side="left")
         self.v_acc_carpeta_txt = tk.StringVar()
         self.v_acc_carpeta.trace_add("write", lambda *a: self.v_acc_carpeta_txt.set(
             self._corta(self.v_acc_carpeta.get(), 70)))
@@ -5810,7 +6726,7 @@ class App(_BaseTk):
         r3.pack(fill="x")
         ttk.Checkbutton(r3, text="También convertir Word/PowerPoint que lleguen",
                         variable=self.v_acc_conv).pack(side="left")
-        ttk.Button(r3, text="[ AGREGAR REGLA ]", command=self.auto_agregar).pack(side="right")
+        ttk.Button(r3, text=tx("[ AGREGAR REGLA ]"), command=self.auto_agregar).pack(side="right")
         cuerpo = tk.Frame(t, background=LINEA, padx=1, pady=1)
         cuerpo.pack(fill="both", expand=True, pady=8)
         self.lista_reglas = tk.Listbox(cuerpo, height=6, activestyle="none", exportselection=False,
@@ -5820,8 +6736,8 @@ class App(_BaseTk):
         self.lista_reglas.pack(fill="both", expand=True)
         r4 = ttk.Frame(t)
         r4.pack(fill="x")
-        ttk.Button(r4, text="[Quitar regla]", command=self.auto_quitar).pack(side="left")
-        self.btn_vig = ttk.Button(r4, text="[ DETENER VIGILANCIA ]" if self.vigilante else "[ INICIAR VIGILANCIA ]",
+        ttk.Button(r4, text=tx("[Quitar regla]"), command=self.auto_quitar).pack(side="left")
+        self.btn_vig = ttk.Button(r4, text=tx("[ DETENER VIGILANCIA ]") if self.vigilante else tx("[ INICIAR VIGILANCIA ]"),
                                   command=self.auto_alternar)
         self.btn_vig.pack(side="left", padx=8)
         ttk.Label(r4, textvariable=self.v_vig, style="Muted.TLabel").pack(side="left")
@@ -5829,14 +6745,34 @@ class App(_BaseTk):
 
     # ------------------------------------------------------------ comportamiento
     def _alternar_fusion(self):
+        antes = self.winfo_reqheight() if self.tema == "moderno" else 0
         if self.v_fusionar.get():
             self.fr_fusion.grid()
             self._crecer()
         else:
             self.fr_fusion.grid_remove()
+        if self.tema == "moderno" and self._listo:
+            self._acomodar_alto(antes, self.v_fusionar.get())
         if self._listo:
             self.decir_accion("unir_si" if self.v_fusionar.get() else "unir_no")
         self._actualizar_destino()
+
+    def _acomodar_alto(self, antes, abierto):
+        """Moderno: al desplegar o cerrar Unir la ventana crece (o se achica) lo mismo que la
+        tarjeta, sin pasarse de la pantalla ni bajar del mínimo."""
+        self.update_idletasks()
+        delta = self.winfo_reqheight() - antes
+        if not delta or self.state() != "normal":
+            return
+        tope = self.winfo_screenheight() - px(80)
+        minimo = min(self.minsize()[1], tope)
+        if abierto:
+            self._alto_previo = self.winfo_height()
+            alto = min(self.winfo_height() + delta, tope)
+        else:  # al cerrar vuelve al alto de antes de desplegar
+            alto = max(getattr(self, "_alto_previo", None) or (self.winfo_height() + delta), minimo)
+            self._alto_previo = None
+        self.geometry(f"{self.winfo_width()}x{max(alto, minimo)}")
 
     def _alternar_log(self):
         if self.log_visible:
@@ -5845,6 +6781,9 @@ class App(_BaseTk):
             self.fr_log.pack(fill="x", side="bottom", pady=(8, 0), before=self.medio)
             self._crecer()
         self.log_visible = not self.log_visible
+        if self.tema == "moderno":
+            self.btn_detalles.configure(text="Ocultar detalles" if self.log_visible
+                                        else "Ver detalles")
 
     def _crecer(self):
         """Si lo que se acaba de mostrar no entra, agranda la ventana (sin pasarse de la pantalla)."""
@@ -5895,7 +6834,7 @@ class App(_BaseTk):
     def _actualizar_destino(self):
         s = self.salida()
         if isinstance(s, Path):
-            txt = f"Se guardan en: {self._corta(s)}"
+            txt = f"Se guardan en: {self._corta(s, 78 if self.tema == 'retro' else 30)}"
             carpeta = s
         elif self.v_salida_modo.get() == "otra":
             self.v_destino.set("Elegí la carpeta de destino.")
@@ -5905,11 +6844,12 @@ class App(_BaseTk):
             return
         elif s:
             carpeta = self.base / "PDF"
-            txt = f"Se guardan en: {self._corta(carpeta)}"
+            txt = f"Se guardan en: {self._corta(carpeta, 78 if self.tema == 'retro' else 30)}"
         else:
             carpeta = self.base
             txt = ("Se guardan al lado de cada original" +
-                   (f", por ejemplo en {self._corta(self.base, 58)}" if self.base else ""))
+                   (f", por ejemplo en {self._corta(self.base, 58 if self.tema == 'retro' else 26)}"
+                    if self.base else ""))
         if self.v_fusionar.get():
             nom = (self.v_nombre.get().strip() or "Fusionado")
             txt += f"\nPDF unido: {limpiar_nombre(nom)}.pdf"
@@ -5982,10 +6922,7 @@ class App(_BaseTk):
         self.tabla.delete(*self.tabla.get_children())
         for i, a in enumerate(self.archivos):
             self.tabla.insert("", "end", iid=str(i), values=self._fila(a))
-        if self.archivos:
-            self.vacio.place_forget()
-        else:
-            self.vacio.place(relx=0.5, rely=0.5, anchor="center")
+        self._mostrar_vacio(not self.archivos)
         if seleccion is None:
             self.marcar_todos()
         else:
@@ -5993,6 +6930,28 @@ class App(_BaseTk):
             self._contar()
         self._pedir_paginas()
         self._actualizar_destino()
+
+    def _ajustar_tabla(self, alto):
+        """Tema moderno: la tabla muestra filas enteras (nunca una partida a la mitad)."""
+        if alto < px(40) or self.tema != "moderno":
+            return
+        fila, cab = self._medidas_tabla()
+        n = max((alto - cab) // fila, 1)
+        self.tabla.configure(height=n)
+        self.cuerpo_tabla.place(x=0, y=0, relwidth=1, height=cab + n * fila)
+
+    def _mostrar_vacio(self, vacio):
+        if self.tema == "moderno":
+            if vacio:
+                self.fr_lista.pack_forget()
+                self.vacio.pack(fill="both", expand=True, padx=20, pady=20)
+            else:
+                self.vacio.pack_forget()
+                self.fr_lista.pack(fill="both", expand=True)
+        elif vacio:
+            self.vacio.place(relx=0.5, rely=0.5, anchor="center")
+        else:
+            self.vacio.place_forget()
 
     def _marcados_idx(self):
         return sorted(int(i) for i in self.tabla.selection())
@@ -6111,8 +7070,10 @@ class App(_BaseTk):
             return
         if not self.v_fusionar.get() and all(a.suffix.lower() == ".pdf" for a in elegidos):
             messagebox.showinfo("Nada para hacer",
-                                "Los archivos marcados ya son PDF. Tildá “Unir todo en un solo PDF” "
-                                "o usá MÁS… » Herramientas PDF.")
+                                "Los archivos marcados ya son PDF. Tildá “" + self.txt_unir()
+                                + "” o usá " + ("MÁS… » Herramientas PDF."
+                                                if self.tema == "retro" else
+                                                "Más » Herramientas PDF."))
             return
         necesita_lo = any(a.suffix.lower() in CONVERTIBLES for a in elegidos)
         instalar = necesita_lo and not buscar_soffice()
@@ -6165,7 +7126,8 @@ class App(_BaseTk):
         self.hubo_error = False
         self.btn_conv.config(state="disabled")
         self._cursor()
-        self.doctor.callar_globo()
+        if self.doctor:
+            self.doctor.callar_globo()
         if self.teatro:
             self.teatro.cerrar()
         if self.arranque:
@@ -6177,6 +7139,10 @@ class App(_BaseTk):
         if self.efectos == "completos" and not self.hackeo:  # con el modo intrusión abierto, el teatro espera
             self.teatro = Teatro(self, self.medio)
         self.barra.config(maximum=1, value=0)
+        self._ok_n, self._actual, self._hay_max = 0, "", False
+        if self.tema == "moderno":
+            self.barra.mostrar(True)
+            self.lbl_status.configure(style="Muted.TLabel")
         emit = lambda t, d: self.cola.put((t, d))
         threading.Thread(target=funcion, args=(*args, emit), daemon=True).start()
 
@@ -6194,11 +7160,17 @@ class App(_BaseTk):
                 tipo, dato = self.cola.get_nowait()
                 if tipo == "log":
                     self._log(dato)
-                    self.v_status.set(dato.strip().splitlines()[0][:110] if dato.strip() else "")
+                    if self.tema == "moderno":
+                        self._nota_trabajo(dato)
+                    else:
+                        self.v_status.set(dato.strip().splitlines()[0][:110] if dato.strip() else "")
                 elif tipo == "max":
                     self.barra.config(maximum=max(dato, 1), value=0)
+                    self._hay_max = True
+                    self._estado_moderno()
                 elif tipo == "prog":
                     self.barra.config(value=dato)
+                    self._estado_moderno()
                 elif tipo == "abrir_web":
                     webbrowser.open(dato)
                 elif tipo == "fusion":
@@ -6227,7 +7199,8 @@ class App(_BaseTk):
                 elif tipo == "fin":
                     if dato:
                         self._log(dato)
-                        self.v_status.set(dato.strip().splitlines()[0][:110])
+                        if self.tema == "retro":
+                            self.v_status.set(dato.strip().splitlines()[0][:110])
                     self.trabajando = False
                     self.btn_conv.config(state="normal")
                     if self.hubo_error and not self.log_visible:
@@ -6235,6 +7208,8 @@ class App(_BaseTk):
                     if self.teatro:
                         self.teatro.terminar(self.hubo_error)
                     seg = f"{time.time() - getattr(self, 'inicio_trabajo', time.time()):.1f}"
+                    if self.tema == "moderno":
+                        self._fin_moderno(seg.replace(".", ","))
                     self.decir_accion("fin_error" if self.hubo_error else "fin",
                                       exp=self.expediente, seg=seg.replace(".", ","))
                     if self.hackeo:
@@ -6244,6 +7219,42 @@ class App(_BaseTk):
         except queue.Empty:
             pass
         self.after(150, self._sondear)
+
+    _PREFIJO_LOG = re.compile(r"^\s*(?:-{2,}\s*|(?:OK|ERROR|FUSIONADO|Listo)\b[:.]?\s*)", re.I)
+
+    def _nota_trabajo(self, linea):
+        """Tema moderno: del renglón del registro saca el nombre del archivo en curso (sin el
+        OK, el ERROR o las rayas del principio) y actualiza el estado."""
+        primera = linea.strip().splitlines()[0] if linea.strip() else ""
+        if not primera or primera.startswith("-"):
+            return
+        nombre = self._PREFIJO_LOG.sub("", primera).strip()
+        if re.match(r"(?i)\s*OK\b", primera):
+            self._ok_n += 1
+        if nombre and not re.match(r"(?i)\s*(ERROR|No se pudo|No pude|Error)", primera):
+            self._actual = nombre.split(":")[0].strip()[:70]
+        self._estado_moderno()
+
+    def _estado_moderno(self):
+        """«Convirtiendo 3 de 5 · archivo.docx», con los valores reales de la barra."""
+        if self.tema != "moderno" or not self.trabajando:
+            return
+        if not self._hay_max:
+            self.v_status.set("Trabajando…")
+            return
+        hecho = min(int(self.barra.cget("value")), int(self.barra.cget("maximum")))
+        texto = f"Convirtiendo {hecho} de {int(self.barra.cget('maximum'))}"
+        self.v_status.set(texto + (f" · {self._actual}" if self._actual else ""))
+
+    def _fin_moderno(self, seg):
+        self.barra.mostrar(False)
+        if self.hubo_error:
+            self.v_status.set("Terminó con errores: mirá los detalles")
+            self.lbl_status.configure(style="Error.TLabel")
+        else:
+            self.v_status.set(f"Listo: {self._ok_n} PDF en {seg} s" if self._ok_n
+                              else f"Listo en {seg} s")
+            self.lbl_status.configure(style="Muted.TLabel")
 
     def enviar_pdfsam(self):
         if not self.base:
@@ -6306,7 +7317,7 @@ class App(_BaseTk):
         """Escribe en la línea SIS>. Lo satírico no sale en modo apagado; alarma = en rojo;
         doctor = habla el Dr. Fósforo (prefijo DR.FÓSFORO> y verde pálido).
         Un mensaje nuevo corta el tipeo del anterior (si no, lo viejo se escribiría encima)."""
-        if not texto or (satirico and self.efectos == "apagados"):
+        if self.tema != "retro" or not texto or (satirico and self.efectos == "apagados"):
             return
         if self._sis_tarea:
             try:
@@ -6329,6 +7340,8 @@ class App(_BaseTk):
         self._sis_tarea = self.after(16, self._sis_tipear, texto, i) if i < len(texto) else None
 
     def decir_accion(self, clave, **datos):
+        if self.tema != "retro":
+            return
         datos.setdefault("n", 0)
         datos.setdefault("nombre", "")
         datos.setdefault("exp", self.expediente)
@@ -6360,6 +7373,8 @@ class App(_BaseTk):
 
     def _tic(self):
         """Reloj y datos reales del encabezado, una vez por segundo."""
+        if self.tema != "retro":
+            return
         try:
             self.enc.actualizar()
         except tk.TclError:
@@ -6471,13 +7486,17 @@ class App(_BaseTk):
                       else "LibreOffice: no instalado (se instala al convertir)")
 
     def _log(self, texto):
-        self.log.config(state="normal")
         inicio = texto.lstrip()
         tag = ("error" if "ERROR" in texto or "error:" in texto
                or inicio.startswith(("No se pudo", "No pude", "Error"))
                else "ok" if inicio.startswith(("OK", "FUSIONADO", "Listo")) else ())
         if tag == "error":
             self.hubo_error = True
+        self._historial.append((texto, tag))
+        self._escribir_log(texto, tag)
+
+    def _escribir_log(self, texto, tag):
+        self.log.config(state="normal")
         self.log.insert("end", texto + "\n", tag)
         self.log.see("end")
         self.log.config(state="disabled")
@@ -6500,9 +7519,11 @@ class App(_BaseTk):
     def _preparar_dnd(self):
         if not HAY_DND:
             self.v_dnd.set("")
-            self.vacio.config(text="SIN EXPEDIENTES EN LA MESA.\n\nTocá [ + AGREGAR ARCHIVOS ] "
-                                   "para empezar")
-            if self.cfg.get("dnd_intentos", 0) < 2:
+            if self.tema == "retro":
+                self.vacio.config(text="SIN EXPEDIENTES EN LA MESA.\n\nTocá [ + AGREGAR ARCHIVOS ] "
+                                       "para empezar")
+            if not self._dnd_probado and self.cfg.get("dnd_intentos", 0) < 2:
+                self._dnd_probado = True
                 self.cfg["dnd_intentos"] = self.cfg.get("dnd_intentos", 0) + 1
                 guardar_config(self.cfg)
                 threading.Thread(target=self._instalar_dnd, daemon=True).start()
@@ -6510,6 +7531,9 @@ class App(_BaseTk):
         try:
             self.tabla.drop_target_register(DND_FILES)
             self.tabla.dnd_bind("<<Drop>>", self._soltar)
+            if self.tema == "moderno":
+                self.vacio.drop_target_register(DND_FILES)
+                self.vacio.dnd_bind("<<Drop>>", self._soltar)
             self.v_dnd.set("")
         except Exception:
             self.v_status.set("Arrastrar y soltar: no disponible (usá los botones)")
@@ -6675,7 +7699,7 @@ class App(_BaseTk):
         if self.vigilante:
             self.vigilante.parar.set()
             self.vigilante = None
-            self._btn_vig("[ INICIAR VIGILANCIA ]")
+            self._btn_vig(tx("[ INICIAR VIGILANCIA ]"))
             self.v_vig.set("Vigilancia detenida")
             return
         if not self.reglas:
@@ -6687,7 +7711,7 @@ class App(_BaseTk):
                 lambda t, d: self.cola.put((t, d))), daemon=True).start()
         self.vigilante = Vigilante(self.reglas, lambda t, d: self.cola.put((t, d)))
         self.vigilante.start()
-        self._btn_vig("[ DETENER VIGILANCIA ]")
+        self._btn_vig(tx("[ DETENER VIGILANCIA ]"))
         self.v_vig.set(f"Vigilando {len(self.reglas)} carpeta(s)…")
         self._log(f"Vigilancia iniciada en {len(self.reglas)} carpeta(s).")
 
