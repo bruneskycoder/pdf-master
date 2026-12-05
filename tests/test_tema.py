@@ -537,16 +537,37 @@ def _revisar_layout(a, minimo_filas):
     assert (a.cuerpo_tabla.winfo_height() - a._alto_cabecera) % a._alto_fila == 0
     assert a.cuerpo_tabla.winfo_height() <= a.fr_tabla.winfo_height()
     fondo, derecha = a.winfo_rooty() + a.winfo_height(), a.winfo_rootx() + a.winfo_width()
+    # la página (tarjetas) puede desplazarse: ahí se pide que se pueda llegar a todo
+    pagina = set(_todos(a.medio))
+    region = [float(v) for v in a.lienzo.cget("scrollregion").split()]
+    pedido = a.medio.winfo_reqheight()
+    assert region[3] - region[1] >= pedido, (region, pedido)
+    assert a._barra_visible == (pedido > a.lienzo.winfo_height())
+    assert a.barra_pagina.winfo_ismapped() == a._barra_visible
     for w in _todos(a):
         if isinstance(w, tk.Toplevel) or not w.winfo_ismapped():
             continue
+        if w in pagina:
+            assert w.winfo_rooty() - a.medio.winfo_rooty() + w.winfo_height() <= region[3], (
+                w, w.winfo_class())
+            if not a._barra_visible:  # sin barra, todo tiene que estar a la vista
+                assert w.winfo_rooty() + w.winfo_height() <= fondo, (w, w.winfo_class())
+            continue
         assert w.winfo_rooty() + w.winfo_height() <= fondo, (w, w.winfo_class())
         assert w.winfo_rootx() + w.winfo_width() <= derecha, (w, w.winfo_class())
+    # la fila de acciones (Ver detalles / Convertir) siempre a la vista
+    for b in (a.btn_conv, a.btn_detalles):
+        assert b.winfo_ismapped()
+        assert b.winfo_rooty() + b.winfo_height() <= fondo
+    assert filas >= 2  # nunca menos de dos filas
     return filas
 
 
-def a_px(a):
-    return round(80 * a.escala)
+def filas_exigidas(a):
+    """Criterio por alto lógico de la pantalla (alto / escala): desde 860, cinco filas; desde
+    600, tres; por debajo, dos. Lo que no entre se resuelve desplazando la página."""
+    logico = a.winfo_screenheight() / a.escala
+    return 5 if logico >= 860 else 3 if logico >= 600 else 2
 
 
 def _con_archivos(a, tmp_path):
@@ -563,10 +584,7 @@ def test_layout_moderno_a_cada_escala_con_el_tamano_por_defecto(app_moderno, pm,
     assert a.escala == pm.ESCALA[0] == float(a.tk.call("tk", "scaling")) / (96 / 72) or \
         abs(a.escala - float(a.tk.call("tk", "scaling")) * 72 / 96) < 0.01
     _con_archivos(a, tmp_path)
-    # 5 filas, salvo que la pantalla sea demasiado baja para 5 (escala alta en una pantalla chica)
-    cabe = a._alto_para(5) <= a.winfo_screenheight() - pm.px(80)
-    filas = _revisar_layout(a, 5 if cabe else 3)
-    assert cabe or filas >= 3
+    _revisar_layout(a, filas_exigidas(a))
     linea = tkfont.Font(root=a, family=a.fam, size=10).metrics("linespace")
     assert a._alto_fila >= linea + 8
     izq, der = a.btn_abrir.master.master.master.master, a.chk_fusion.master.master
@@ -585,10 +603,10 @@ def test_el_minimo_de_la_ventana_garantiza_tres_filas_y_las_acciones(app_moderno
     for _ in range(3):
         a.update()
         time.sleep(0.05)
-    _revisar_layout(a, 3)
+    _revisar_layout(a, min(3, filas_exigidas(a)))
 
 
-@pytest.mark.parametrize("app_moderno", [1.0, 1.5], indirect=True)
+@pytest.mark.parametrize("app_moderno", [1.0, 1.25, 1.5], indirect=True)
 def test_desplegar_unir_agranda_la_ventana_y_todo_sigue_a_la_vista(app_moderno, tmp_path):
     a = app_moderno
     _con_archivos(a, tmp_path)
@@ -599,16 +617,14 @@ def test_desplegar_unir_agranda_la_ventana_y_todo_sigue_a_la_vista(app_moderno, 
         a.update()
         time.sleep(0.05)
     assert a.winfo_height() >= alto0
-    # si la pantalla no da para 3 filas con Unir abierto, la ventana queda en el máximo
-    cabe = a._alto_para(3) <= a.winfo_screenheight() - a_px(a)
-    _revisar_layout(a, 3 if cabe else 1)
+    _revisar_layout(a, filas_exigidas(a))  # Unir abierto: mismo criterio, la página se desplaza
     a.v_fusionar.set(False)
     a._alternar_fusion()
     for _ in range(3):
         a.update()
         time.sleep(0.05)
     assert a.winfo_height() == alto0
-    _revisar_layout(a, 5 if a._alto_para(5) <= a.winfo_screenheight() - a_px(a) else 3)
+    _revisar_layout(a, filas_exigidas(a))
 
 
 @pytest.mark.parametrize("app_moderno", [1.5], indirect=True)
@@ -656,3 +672,41 @@ def test_la_app_declara_dpi_antes_de_crear_la_ventana(pm, tmp_path, monkeypatch)
     finally:
         a.destroy()
         pm.ESCALA[0] = 1.0
+
+
+@pytest.mark.parametrize("app_moderno", [1.5], indirect=True)
+def test_la_pagina_se_desplaza_cuando_no_entra_y_la_rueda_respeta_la_tabla(app_moderno, tmp_path):
+    a = app_moderno
+    _con_archivos(a, tmp_path)
+    a.v_fusionar.set(True)
+    a._alternar_fusion()
+    a.geometry(f"{a.winfo_width()}x{a.minsize()[1]}")  # chica: no puede entrar todo
+    for _ in range(3):
+        a.update()
+        time.sleep(0.05)
+    pedido = a.medio.winfo_reqheight()
+    if pedido <= a.lienzo.winfo_height():
+        pytest.skip("la pantalla es lo bastante alta como para que todo entre")
+    assert a._barra_visible and a.barra_pagina.winfo_ismapped()
+    assert a.lienzo.yview()[0] == 0.0 and a.lienzo.yview()[1] < 1.0
+
+    def rueda(w, delta):
+        return types.SimpleNamespace(x_root=w.winfo_rootx() + 5, y_root=w.winfo_rooty() + 5,
+                                     delta=delta, num=None)
+    a._rueda_pagina(rueda(a.tabla, -120))   # sobre la tabla: no desplaza la página
+    assert a.lienzo.yview()[0] == 0.0
+    a._rueda_pagina(rueda(a.chk_fusion, -120))  # sobre una tarjeta: sí
+    assert a.lienzo.yview()[0] > 0.0
+    a.lienzo.yview_moveto(1.0)
+    a.update()
+    ultimo = a.btn_abrir if a.btn_abrir.winfo_ismapped() else a.chk_fusion
+    assert ultimo.winfo_rooty() + ultimo.winfo_height() <= a.lienzo.winfo_rooty() + a.lienzo.winfo_height()
+    # con todo a la vista no hay barra
+    a.geometry(f"{a.winfo_width()}x{a.winfo_screenheight()}")
+    a.v_fusionar.set(False)
+    a._alternar_fusion()
+    for _ in range(3):
+        a.update()
+        time.sleep(0.05)
+    if a.medio.winfo_reqheight() <= a.lienzo.winfo_height():
+        assert not a._barra_visible and not a.barra_pagina.winfo_ismapped()

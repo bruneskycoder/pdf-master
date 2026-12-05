@@ -11,6 +11,7 @@ Formato: versión, qué cambia para quien lo usa y, aparte, lo técnico.
 - **Todo lo anterior (terminal de fósforo verde, sátira, Dr. Fósforo, modo intrusión) se conserva intacto, pero escondido.** No hay ninguna pista en la interfaz. La elección del tema se guarda.
 - Contraste de texto de 4,5:1 o más en todos los pares de colores, claro y oscuro (medido en las pruebas).
 - **Nítido en pantallas con escala 125/150 % y diseño que se adapta a la escala.** En Windows el programa se declara consciente de la escala de pantalla (antes Windows lo estiraba y el texto salía borroso), y todas las medidas del tema moderno (filas, márgenes, casillas, barra de progreso, ventanas) crecen con ella. La ventana arranca con la tabla mostrando al menos 6 filas enteras y la fila de acciones a la vista, y su mínimo garantiza 3 filas (en pantallas muy bajas con escala alta, lo que entre).
+- **Nunca contenido cortado en pantallas bajas (1024×768, 1366×768, escala alta).** Si el alto no alcanza, las tarjetas se desplazan como una página con una barra fina (solo cuando hace falta; la rueda no actúa sobre la tabla) y el encabezado y la fila «Ver detalles / Convertir» quedan fijos. La tabla nunca baja de 2 filas (3 desde 600 px lógicos de alto de pantalla).
 
 **Técnico**
 

@@ -5763,7 +5763,8 @@ class App(_BaseTk):
             self.minsize(860, 620)
         else:
             self.minsize(min(px(860), self.winfo_screenwidth()),
-                         min(self._alto_para(3), self.winfo_screenheight() - px(80)))
+                         min(self._alto_para(self._filas_minimas()),
+                             self.winfo_screenheight() - px(80)))
 
     def _medidas_tabla(self):
         """(alto de fila, alto de la cabecera) de la tabla del tema moderno. La fila sale de la
@@ -5778,6 +5779,18 @@ class App(_BaseTk):
             self._alto_cabecera = max(self.tabla.winfo_reqheight() - self._alto_fila, px(20))
         return self._alto_fila, self._alto_cabecera
 
+    def _filas_minimas(self):
+        """Filas que la tabla nunca baja de mostrar (moderno), según el alto LÓGICO de la pantalla
+        (alto / escala): desde 600, tres; por debajo, dos. Lo que no entre se resuelve desplazando
+        la página, nunca cortando contenido."""
+        return 3 if self.winfo_screenheight() / self.escala >= 600 else 2
+
+    def _alto_pedido(self):
+        """Alto que pide toda la ventana moderna contando la página completa (el lienzo
+        desplazable pide 1 px a propósito: lo que cuenta es lo que pide su contenido)."""
+        return (self.winfo_reqheight() - self.lienzo.winfo_reqheight()
+                + self.medio.winfo_reqheight())
+
     def _alto_para(self, filas):
         """Alto de ventana (tema moderno) para que la tabla muestre esa cantidad de filas y las
         acciones de la lista queden a la vista."""
@@ -5788,11 +5801,15 @@ class App(_BaseTk):
             self._mostrar_vacio(False)
             self.update_idletasks()
         marco = self.fr_lista.winfo_reqheight() + 2
-        total = self.winfo_reqheight()
+        # la tarjeta de archivos nunca baja de las filas mínimas (la página se desplaza si hace falta)
+        minimo = max(px(180), px(16) + marco + cab + self._filas_minimas() * fila)
+        self.medio.rowconfigure(0, weight=1, minsize=minimo)
+        self.update_idletasks()
+        total = self._alto_pedido()
         if not en_lista:
             self._mostrar_vacio(True)
         # + una línea de reserva: el texto de destino ocupa más renglones cuando hay archivos
-        return total - max(px(180), marco) + marco + cab + filas * fila + px(20)
+        return total - minimo + marco + cab + filas * fila + px(20)
 
     def _poner_tema_retro(self, retro):
         """Lo satírico solo existe en el tema retro: en moderno no se crea nada de esto."""
@@ -6474,7 +6491,20 @@ class App(_BaseTk):
                    command=self.copiar_registro).pack(anchor="e")
 
         # --- medio: la lista es lo único que se estira o se achica
-        self.medio = medio = ttk.Frame(cont)
+        # Va dentro de un lienzo: si el alto no alcanza, esa zona se desplaza como una página
+        # (el encabezado y la fila de acciones quedan fijos). Si todo entra, no hay barra.
+        self.lienzo = lienzo = tk.Canvas(cont, background=BG, highlightthickness=0, borderwidth=0,
+                                         width=1, height=1, yscrollincrement=px(24))
+        self.barra_pagina = ttk.Scrollbar(cont, command=lienzo.yview)
+        lienzo.configure(yscrollcommand=self.barra_pagina.set)
+        self.medio = medio = ttk.Frame(lienzo)
+        self._ventana_medio = lienzo.create_window(0, 0, window=medio, anchor="nw")
+        self._barra_visible = False
+        lienzo.bind("<Configure>", lambda e: self._acomodar_pagina())
+        medio.bind("<Configure>", lambda e: self._acomodar_pagina())
+        self.bind("<MouseWheel>", self._rueda_pagina)
+        self.bind("<Button-4>", self._rueda_pagina)
+        self.bind("<Button-5>", self._rueda_pagina)
         medio.columnconfigure((0, 1), weight=1, uniform="tarjetas")
         medio.rowconfigure(0, weight=1, minsize=px(180))
         marco, zona = self._tarjeta(medio, pad=0)
@@ -6583,7 +6613,7 @@ class App(_BaseTk):
         ttk.Entry(self.fr_fusion, textvariable=self.v_pie).pack(fill="x", pady=(0, px(2)))
         ttk.Label(self.fr_fusion, style="CardChico.TLabel",
                   text="Podés usar [PAGINA] [TOTAL] [ARCHIVO]").pack(anchor="w")
-        medio.pack(fill="both", expand=True)
+        lienzo.pack(side="left", fill="both", expand=True)
 
     # ---------------------------------------------------------- ventanas opcionales
     def _ventana(self, attr, titulo, constructor, tam):
@@ -6745,10 +6775,11 @@ class App(_BaseTk):
 
     # ------------------------------------------------------------ comportamiento
     def _alternar_fusion(self):
-        antes = self.winfo_reqheight() if self.tema == "moderno" else 0
+        antes = self._alto_pedido() if self.tema == "moderno" else 0
         if self.v_fusionar.get():
             self.fr_fusion.grid()
-            self._crecer()
+            if self.tema != "moderno":  # en moderno lo hace _acomodar_alto
+                self._crecer()
         else:
             self.fr_fusion.grid_remove()
         if self.tema == "moderno" and self._listo:
@@ -6756,12 +6787,13 @@ class App(_BaseTk):
         if self._listo:
             self.decir_accion("unir_si" if self.v_fusionar.get() else "unir_no")
         self._actualizar_destino()
+        self._pagina_pendiente()
 
     def _acomodar_alto(self, antes, abierto):
         """Moderno: al desplegar o cerrar Unir la ventana crece (o se achica) lo mismo que la
         tarjeta, sin pasarse de la pantalla ni bajar del mínimo."""
         self.update_idletasks()
-        delta = self.winfo_reqheight() - antes
+        delta = self._alto_pedido() - antes
         if not delta or self.state() != "normal":
             return
         tope = self.winfo_screenheight() - px(80)
@@ -6774,11 +6806,71 @@ class App(_BaseTk):
             self._alto_previo = None
         self.geometry(f"{self.winfo_width()}x{max(alto, minimo)}")
 
+    def _pagina_pendiente(self):
+        """Pide revisar (una sola vez) si la página necesita barra: cambió lo que ocupa su contenido."""
+        if self.tema == "moderno" and not getattr(self, "_pag_en_cola", False):
+            self._pag_en_cola = True
+            self.after_idle(self._acomodar_pagina)
+
+    def _acomodar_pagina(self):
+        """Moderno: el contenido de la página (tarjetas) ocupa al menos su alto pedido; si la
+        ventana no alcanza, aparece una barra fina y se desplaza. Con espacio de sobra, no hay barra."""
+        self._pag_en_cola = False
+        try:
+            lienzo, medio = self.lienzo, self.medio
+            self.update_idletasks()
+            alto, ancho = lienzo.winfo_height(), lienzo.winfo_width()
+            if alto <= 1 or ancho <= 1:
+                return
+            pedido = medio.winfo_reqheight()
+            sobra = pedido > alto
+            if sobra != self._barra_visible:
+                self._barra_visible = sobra
+                if sobra:
+                    self.barra_pagina.pack(side="right", fill="y", before=lienzo,
+                                           padx=(px(6), 0))
+                else:
+                    self.barra_pagina.pack_forget()
+                    lienzo.yview_moveto(0)
+                self.update_idletasks()
+                alto, ancho = lienzo.winfo_height(), lienzo.winfo_width()
+            total = max(alto, pedido)
+            lienzo.itemconfigure(self._ventana_medio, width=ancho, height=total)
+            lienzo.configure(scrollregion=(0, 0, ancho, total))
+        except tk.TclError:
+            pass
+
+    def _rueda_pagina(self, e):
+        """La rueda desplaza la página, salvo sobre la tabla u otro control que ya se desplaza solo."""
+        if self.tema != "moderno" or not getattr(self, "_barra_visible", False):
+            return
+        try:
+            w = self.winfo_containing(e.x_root, e.y_root)
+        except (KeyError, tk.TclError):
+            return
+        dentro = False
+        while w is not None:
+            if isinstance(w, (ttk.Treeview, tk.Text, tk.Listbox, ttk.Combobox)):
+                return
+            if w is self.medio or w is self.lienzo:
+                dentro = True
+                break
+            w = getattr(w, "master", None)
+        if not dentro:
+            return
+        if getattr(e, "num", None) == 4:
+            paso = -1
+        elif getattr(e, "num", None) == 5:
+            paso = 1
+        else:
+            paso = -1 if e.delta > 0 else 1
+        self.lienzo.yview_scroll(paso * 3, "units")
+
     def _alternar_log(self):
         if self.log_visible:
             self.fr_log.pack_forget()
         else:
-            self.fr_log.pack(fill="x", side="bottom", pady=(8, 0), before=self.medio)
+            self.fr_log.pack(fill="x", side="bottom", pady=(8, 0), before=(self.lienzo if self.tema == "moderno" else self.medio))
             self._crecer()
         self.log_visible = not self.log_visible
         if self.tema == "moderno":
@@ -6789,7 +6881,8 @@ class App(_BaseTk):
         """Si lo que se acaba de mostrar no entra, agranda la ventana (sin pasarse de la pantalla)."""
         try:
             self.update_idletasks()
-            falta = self.winfo_reqheight() - self.winfo_height()
+            pedido = self._alto_pedido() if self.tema == "moderno" else self.winfo_reqheight()
+            falta = pedido - self.winfo_height()
             if falta > 0 and self.state() == "normal":
                 alto = min(self.winfo_height() + falta, self.winfo_screenheight() - 90)
                 self.geometry(f"{self.winfo_width()}x{alto}")
@@ -6832,6 +6925,7 @@ class App(_BaseTk):
         return str(Path(partes[0], "…", cola)) if cola else "…" + t[-largo:]
 
     def _actualizar_destino(self):
+        self._pagina_pendiente()
         s = self.salida()
         if isinstance(s, Path):
             txt = f"Se guardan en: {self._corta(s, 78 if self.tema == 'retro' else 30)}"
@@ -6941,6 +7035,7 @@ class App(_BaseTk):
         self.cuerpo_tabla.place(x=0, y=0, relwidth=1, height=cab + n * fila)
 
     def _mostrar_vacio(self, vacio):
+        self._pagina_pendiente()
         if self.tema == "moderno":
             if vacio:
                 self.fr_lista.pack_forget()
