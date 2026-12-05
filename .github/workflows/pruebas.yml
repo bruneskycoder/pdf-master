@@ -30,7 +30,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y -q xvfb > /dev/null
-          xvfb-run -a python -m pytest -q -rs --timeout=120
+          xvfb-run -a -s "-screen 0 1280x1024x24" python -m pytest -q -rs --timeout=120
       - name: Capturas de la interfaz en Windows
         if: runner.os == 'Windows' && matrix.python == '3.14'
         run: python tests/captura.py capturas-windows
