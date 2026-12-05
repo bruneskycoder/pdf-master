@@ -18,6 +18,7 @@ Fuentes incluidas: VT323 y Share Tech Mono (SIL Open Font License 1.1), solo par
 Licencia MIT. © 2026 Bruno Gutiérrez (@bruneskycoder).
 """
 import base64
+import functools
 import hashlib
 import json
 import os
@@ -2274,7 +2275,7 @@ class DialogoPaginas(tk.Toplevel):
         super().__init__(app)
         self.app, self.ruta = app, ruta
         self.title(f"Eliminar páginas — {ruta.name}")
-        self.geometry("960x700")
+        geo_ventana(self, 960, 700)
         self.configure(background=BG)
         barra_oscura(self)
         self.vars, self.celdas, self.imagenes = [], [], []
@@ -2541,7 +2542,7 @@ class OpcionesPDF(tk.Toplevel):
         ttk.Checkbutton(cont, text="Enderezar automáticamente", variable=self.v_endereza
                         ).pack(anchor="w", pady=(12, 0))
         tk.Label(cont, textvariable=self.v_error, background=BG, foreground=ROJO,
-                 font=(escaner.app.fam, 10), justify="left", wraplength=560, anchor="w"
+                 font=(escaner.app.fam, 10), justify="left", wraplength=px(560), anchor="w"
                  ).pack(fill="x", pady=(8, 0))
         pie = ttk.Frame(cont)
         pie.pack(fill="x", pady=(8, 0))
@@ -2623,8 +2624,8 @@ class Escaner(tk.Toplevel):
         super().__init__(app)
         self.app = app
         self.title("Escanear fotos a PDF")
-        self.geometry("1110x740")
-        self.minsize(1000, 680)
+        geo_ventana(self, 1110, 740)
+        self.minsize(min(px(1000), self.winfo_screenwidth() - px(20)), min(px(680), self.winfo_screenheight() - px(70)))
         self.configure(background=BG)
         barra_oscura(self)
         self.tmp = Path(tempfile.mkdtemp(prefix="escaner_"))
@@ -2661,7 +2662,7 @@ class Escaner(tk.Toplevel):
         # abajo primero, para que no lo tape el resto
         pie = ttk.Frame(cont)
         pie.pack(side="bottom", fill="x", pady=(8, 0))
-        ttk.Label(pie, textvariable=self.v_estado, style="Muted.TLabel", wraplength=1000,
+        ttk.Label(pie, textvariable=self.v_estado, style="Muted.TLabel", wraplength=px(1000),
                   justify="left").pack(side="bottom", anchor="w", pady=(8, 0))
         fila = ttk.Frame(pie)
         fila.pack(fill="x")
@@ -2711,7 +2712,7 @@ class Escaner(tk.Toplevel):
         ttk.Label(der, text=tx("RESULTADO"), style="Section.TLabel").pack(anchor="w", pady=(14, 2))
         self.btn_ver = ttk.Button(der, text=tx("[Ver resultado]"), command=self.ver_resultado)
         self.btn_ver.pack(anchor="w", pady=2)
-        ttk.Label(der, style="Muted.TLabel", justify="left", wraplength=190,
+        ttk.Label(der, style="Muted.TLabel", justify="left", wraplength=px(190),
                   text="Arrastrá los cuadrados " + ("verdes " if TEMA_ACTUAL[0] == "retro" else "")
                        + "hasta las esquinas de la hoja. "
                        "El giro se ve en el resultado."
@@ -2719,6 +2720,7 @@ class Escaner(tk.Toplevel):
         # centro: vista previa con las asas
         marco = tk.Frame(medio, background=LINEA, padx=1, pady=1)
         marco.pack(side="left", padx=16)
+        self.LONA = (px(560), px(520))
         self.lona = tk.Canvas(marco, width=self.LONA[0], height=self.LONA[1], background=PANEL,
                               highlightthickness=0)
         self.lona.pack()
@@ -3109,8 +3111,8 @@ class LectorMD(tk.Toplevel):
         super().__init__(app)
         self.app = app
         self.title("Lector de Markdown")
-        self.geometry("980x740")
-        self.minsize(640, 460)
+        geo_ventana(self, 980, 740)
+        self.minsize(min(px(640), self.winfo_screenwidth() - px(20)), min(px(460), self.winfo_screenheight() - px(70)))
         self.configure(background=BG)
         barra_oscura(self)
         self.ruta = None
@@ -3138,7 +3140,7 @@ class LectorMD(tk.Toplevel):
         ttk.Label(cont, text=tx("LECTOR DE MARKDOWN"), style="Title.TLabel").pack(anchor="w")
         pie = ttk.Frame(cont)
         pie.pack(side="bottom", fill="x", pady=(8, 0))
-        ttk.Label(pie, textvariable=self.v_estado, style="Muted.TLabel", wraplength=860,
+        ttk.Label(pie, textvariable=self.v_estado, style="Muted.TLabel", wraplength=px(860),
                   justify="left").pack(side="left", anchor="w")
         self.btn_pdf = ttk.Button(pie, text=tx("[ EXPORTAR A PDF ]"), style="Accent.TButton",
                                   command=self.exportar)
@@ -3605,6 +3607,38 @@ def tx(texto):
         t = re.sub(r"\b(pdf|md)\b", lambda m: m.group(1).upper(), t)
         t = re.sub(r"\b(markdown|word|powerpoint)\b", lambda m: _PROPIOS[m.group(1)], t)
     return t[:1].upper() + t[1:] if t else t
+
+
+ESCALA = [1.0]  # tamaño de la interfaz respecto de 96 ppp (1.25 = escala de Windows del 125 %)
+
+
+def px(n):
+    """Píxeles de diseño (pensados para 96 ppp) llevados a la escala de la pantalla. Con el
+    tema retro la escala es siempre 1.0, así que ahí no cambia nada."""
+    return round(n * ESCALA[0]) if n else 0
+
+
+def geo_ventana(ventana, ancho, alto, pos=""):
+    """Tamaño de una ventana en píxeles de diseño, sin pasarse de la pantalla."""
+    a = min(px(ancho), ventana.winfo_screenwidth() - px(20))
+    h = min(px(alto), ventana.winfo_screenheight() - px(70))
+    ventana.geometry(f"{a}x{h}{pos}")
+
+
+def declarar_dpi():
+    """Windows: el proceso avisa que sabe de escalas de pantalla (125 %, 150 %…), así Tk usa la
+    resolución real y el texto sale nítido en vez de estirado. Si no se puede, no pasa nada."""
+    if not ES_WINDOWS:
+        return False
+    try:
+        import ctypes
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            ctypes.windll.user32.SetProcessDPIAware()
+        return True
+    except Exception:
+        return False
 
 
 _PROPIOS = {"markdown": "Markdown", "word": "Word", "powerpoint": "PowerPoint"}
@@ -5421,17 +5455,27 @@ class Teatro:
             self.app.teatro = None
 
 
-def _pixel_indicador(px, py, redondo, marcado, fondo, tam=18, sub=4):
+@functools.lru_cache(maxsize=64)
+def _filas_indicador(redondo, marcado, fondo, f, paleta):
+    """Imagen (texto para PhotoImage.put) del indicador, de 26×18 unidades de diseño
+    multiplicadas por la escala f. paleta = (borde, vacío, relleno, marca)."""
+    ancho, alto = round(26 * f), round(18 * f)
+    return " ".join("{" + " ".join(_pixel_indicador(x, y, redondo, marcado, fondo, f, paleta)
+                                   for x in range(ancho)) + "}" for y in range(alto))
+
+
+def _pixel_indicador(px_, py, redondo, marcado, fondo, f=1.0, paleta=None, sub=4):
     """Un píxel (#rrggbb) del indicador de casilla (cuadrado con esquinas redondeadas) o de
     opción (círculo). Cada píxel se promedia de sub×sub puntos para suavizar los bordes."""
     def rgb(h):
         return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
-    c_fondo, c_borde, c_vacio = rgb(fondo), rgb(LINEA2), rgb(PANEL)
-    c_lleno, c_marca = rgb(ACENTO), rgb(TINTA)
+    borde, vacio, lleno, marca = paleta or (LINEA2, PANEL, ACENTO, TINTA)
+    c_fondo, c_borde, c_vacio = rgb(fondo), rgb(borde), rgb(vacio)
+    c_lleno, c_marca = rgb(lleno), rgb(marca)
     total = [0.0, 0.0, 0.0]
     for i in range(sub):
         for j in range(sub):
-            x, y = px + (i + 0.5) / sub, py + (j + 0.5) / sub
+            x, y = (px_ + (i + 0.5) / sub) / f, (py + (j + 0.5) / sub) / f  # unidades de diseño
             col = c_fondo
             if redondo:
                 d = ((x - 9) ** 2 + (y - 9) ** 2) ** 0.5
@@ -5463,7 +5507,7 @@ class BarraFina(BarraSegmentada):
 
     def __init__(self, padre, **kw):
         super().__init__(padre, **kw)
-        self.configure(height=4, background=BG)
+        self.configure(height=px(4), background=BG)
         self.visible = False  # solo se ve mientras se trabaja
 
     def mostrar(self, si):
@@ -5485,9 +5529,10 @@ class BarraFina(BarraSegmentada):
             return
         self._dibujado = clave
         self.delete("all")
-        self.create_rectangle(0, 0, ancho, 4, width=0, fill=LINEA)
+        alto = px(4)
+        self.create_rectangle(0, 0, ancho, alto, width=0, fill=LINEA)
         if lleno:
-            self.create_rectangle(0, 0, lleno, 4, width=0, fill=ACENTO)
+            self.create_rectangle(0, 0, lleno, alto, width=0, fill=ACENTO)
 
 
 class ZonaSoltar(tk.Canvas):
@@ -5495,7 +5540,7 @@ class ZonaSoltar(tk.Canvas):
     de elegir (archivos o una carpeta). Si no hay arrastrar y soltar, la consigna lo dice."""
 
     def __init__(self, padre, app):
-        super().__init__(padre, background=PANEL, highlightthickness=0, height=190)
+        super().__init__(padre, background=PANEL, highlightthickness=0, height=px(190))
         self.app = app
         self.texto = ("Arrastrá Word, PowerPoint o PDF acá" if HAY_DND
                       else "Agregá Word, PowerPoint o PDF")
@@ -5506,20 +5551,20 @@ class ZonaSoltar(tk.Canvas):
 
     def _dibujar(self):
         a, h = self.winfo_width(), self.winfo_height()
-        if a < 60 or h < 60:
+        if a < px(60) or h < px(60):
             return
         self.delete("all")
-        x1, y1, x2, y2, r = 1, 1, a - 2, h - 2, 14
+        x1, y1, x2, y2, r = 1, 1, a - 2, h - 2, px(14)
         pts = [x1 + r, y1, x1 + r, y1, x2 - r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y1 + r,
                x2, y2 - r, x2, y2 - r, x2, y2, x2 - r, y2, x2 - r, y2, x1 + r, y2, x1 + r, y2,
                x1, y2, x1, y2 - r, x1, y2 - r, x1, y1 + r, x1, y1 + r, x1, y1]
-        self.create_polygon(pts, smooth=True, fill="", outline=LINEA2, dash=(5, 4), width=1)
+        self.create_polygon(pts, smooth=True, fill="", outline=LINEA2, dash=(px(5), px(4)), width=max(1, px(1)))
         cx, cy = a // 2, h // 2
-        self.create_text(cx, cy - 38, text=self.texto, fill=FG, font=self.app.semi(12))
-        self.create_text(cx, cy - 12, text="Word (.docx, .doc), PowerPoint (.pptx, .ppt) y PDF",
+        self.create_text(cx, cy - px(38), text=self.texto, fill=FG, font=self.app.semi(12))
+        self.create_text(cx, cy - px(12), text="Word (.docx, .doc), PowerPoint (.pptx, .ppt) y PDF",
                          fill=GRIS, font=(self.app.fam, 9))
-        self.create_window(cx - 8, cy + 28, anchor="e", window=self.btn)
-        self.create_window(cx + 8, cy + 28, anchor="w", window=self.lnk)
+        self.create_window(cx - px(8), cy + px(28), anchor="e", window=self.btn)
+        self.create_window(cx + px(8), cy + px(28), anchor="w", window=self.lnk)
 
 
 class TransicionCRT:
@@ -5595,15 +5640,19 @@ class TransicionCRT:
 class App(_BaseTk):
     ARRANQUE = True  # secuencia de arranque (las pruebas la apagan)
 
+    ESCALA_FORZADA = None  # solo para las pruebas: escala de la interfaz (1.0 = 96 ppp)
+
     def __init__(self):
         registrar_fuentes()
+        declarar_dpi()
         super().__init__()
         self.title("PDF Master")
-        self.minsize(860, 620)
         self.cfg = cargar_config()
         self.tema = cargar_tema(self.cfg)  # la paleta, antes de armar nada
-        alto = 760 if self.tema == "retro" else 790
-        self.geometry(f"920x{max(620, min(alto, self.winfo_screenheight() - 90))}")
+        if self.ESCALA_FORZADA:
+            self.tk.call("tk", "scaling", self.ESCALA_FORZADA * 96 / 72)
+        self._scaling_sistema = float(self.tk.call("tk", "scaling"))
+        self._aplicar_escala()
         fuentes_modernas(self)             # (las del sistema, antes de que retro toque las de Tk)
         self.cola = queue.Queue()
         self.archivos = []
@@ -5622,6 +5671,7 @@ class App(_BaseTk):
         self.transicion = None
         self._dnd_probado = False
         self._ok_n, self._actual, self._hay_max = 0, "", False
+        self._alto_cabecera, self._alto_fila = None, 32
         self._historial = []  # lo escrito en el registro: (texto, etiqueta)
         self._secreto = []    # últimas teclas (para el código escondido)
         self._listo = False  # True cuando termina de armarse (para no narrar el arranque)
@@ -5670,6 +5720,7 @@ class App(_BaseTk):
 
         self.v_apariencia = tk.StringVar(value=apariencia_de(self.cfg))
         self._construir()
+        self._tamano_inicial()
         for var in (self.v_salida_modo, self.v_salida_otra, self.v_fusionar, self.v_nombre):
             var.trace_add("write", lambda *a: self._actualizar_destino())
         self.protocol("WM_DELETE_WINDOW", self._salir)
@@ -5684,6 +5735,64 @@ class App(_BaseTk):
             var.trace_add("write", lambda *a: self._narrar_destino())
         self.after(150, self._sondear)
         self._arrancar_retro()
+
+    def _aplicar_escala(self):
+        """Moderno: sigue la escala de la pantalla. Retro: es de píxeles fijos, así que se queda
+        en 96 ppp (nítido igual, pero sin crecer)."""
+        if self.tema == "retro":
+            self.tk.call("tk", "scaling", 96 / 72)
+            ESCALA[0] = 1.0
+        else:
+            self.tk.call("tk", "scaling", self._scaling_sistema)
+            ESCALA[0] = max(1.0, round(self._scaling_sistema / (96 / 72), 2))
+        self.escala = ESCALA[0]
+
+    def _tamano_inicial(self):
+        """Tamaño y mínimo de la ventana. Moderno: la tabla muestra al menos 6 filas enteras (con
+        Unir cerrado), sin pasarse de la pantalla; el mínimo garantiza 3 filas y las acciones."""
+        ancho = min(px(920), self.winfo_screenwidth())
+        if self.tema == "retro":
+            alto = max(620, min(760, self.winfo_screenheight() - 90))
+        else:
+            alto = min(self._alto_para(6), self.winfo_screenheight() - px(80))
+        self.geometry(f"{ancho}x{alto}")
+        self._poner_minimos()
+
+    def _poner_minimos(self):
+        if self.tema == "retro":
+            self.minsize(860, 620)
+        else:
+            self.minsize(min(px(860), self.winfo_screenwidth()),
+                         min(self._alto_para(3), self.winfo_screenheight() - px(80)))
+
+    def _medidas_tabla(self):
+        """(alto de fila, alto de la cabecera) de la tabla del tema moderno. La fila sale de la
+        fuente (nunca corta el texto) y no baja de 32 px de diseño."""
+        if self._alto_cabecera is None:
+            import tkinter.font as tkfont
+            linea = tkfont.Font(root=self, family=self.fam, size=10).metrics("linespace")
+            self._alto_fila = max(px(32), linea + px(12))
+            ttk.Style(self).configure("Treeview", rowheight=self._alto_fila)
+            self.tabla.configure(height=1)
+            self.update_idletasks()
+            self._alto_cabecera = max(self.tabla.winfo_reqheight() - self._alto_fila, px(20))
+        return self._alto_fila, self._alto_cabecera
+
+    def _alto_para(self, filas):
+        """Alto de ventana (tema moderno) para que la tabla muestre esa cantidad de filas y las
+        acciones de la lista queden a la vista."""
+        fila, cab = self._medidas_tabla()
+        self.update_idletasks()
+        en_lista = bool(self.fr_lista.winfo_manager())
+        if not en_lista:
+            self._mostrar_vacio(False)
+            self.update_idletasks()
+        marco = self.fr_lista.winfo_reqheight() + 2
+        total = self.winfo_reqheight()
+        if not en_lista:
+            self._mostrar_vacio(True)
+        # + una línea de reserva: el texto de destino ocupa más renglones cuando hay archivos
+        return total - max(px(180), marco) + marco + cab + filas * fila + px(20)
 
     def _poner_tema_retro(self, retro):
         """Lo satírico solo existe en el tema retro: en moderno no se crea nada de esto."""
@@ -5791,12 +5900,15 @@ class App(_BaseTk):
                 w.destroy()
         self._win_herr = self._win_auto = self._win_esc = self._win_md = None
         self.tema = cargar_tema(self.cfg)
+        self._aplicar_escala()
         self._poner_tema_retro(self.tema == "retro")
         if self.tema == "retro" and cubierta:
             self.doctor.hallazgo = True
         self.v_apariencia.set(apariencia_de(self.cfg))
         self._sis_tarea = None
+        self._alto_cabecera = None
         self._construir()
+        self._poner_minimos()
         if self.archivos:
             self._llenar_lista(seleccion)
         if self.ultima_fusion:
@@ -6177,8 +6289,8 @@ class App(_BaseTk):
                 self._indicadores(st, n, w[1:], fondo)
                 st.configure(n, background=fondo, foreground=FG, indicatorbackground=PANEL,
                              indicatorforeground=TINTA, upperbordercolor=LINEA2,
-                             lowerbordercolor=LINEA2, indicatormargin=(0, 0, 8, 0),
-                             padding=(0, 4), focuscolor=fondo, font=(ui, 10))
+                             lowerbordercolor=LINEA2, indicatormargin=(0, 0, px(8), 0),
+                             padding=(0, px(4)), focuscolor=fondo, font=(ui, 10))
                 st.map(n, background=[("active", fondo)], foreground=[("active", FG)],
                        indicatorbackground=[("selected", ACENTO), ("pressed", PANEL2)],
                        upperbordercolor=[("selected", ACENTO), ("active", ACENTO)],
@@ -6187,7 +6299,7 @@ class App(_BaseTk):
             for nombre, color, hover in (("Link", ACENTO, ACENTO2), ("Quiet", GRIS, FG)):
                 n = f"{prefijo}{nombre}.TButton"
                 st.configure(n, background=fondo, foreground=color, bordercolor=fondo,
-                             lightcolor=fondo, darkcolor=fondo, padding=(4, 3), focuscolor=fondo,
+                             lightcolor=fondo, darkcolor=fondo, padding=(px(4), px(3)), focuscolor=fondo,
                              relief="flat", font=(ui, 10), width=0)
                 st.map(n, foreground=[("disabled", GRIS), ("active", hover)],
                        background=[("active", fondo)], bordercolor=[("active", fondo)],
@@ -6196,7 +6308,7 @@ class App(_BaseTk):
             st.configure(prefijo + "Chico.TLabel", background=fondo, foreground=GRIS, font=(ui, 9))
         st.configure("Error.TLabel", foreground=ROJO)
         self._indicadores(st, "CardTitulo.TCheckbutton", "Checkbutton", PANEL)
-        st.configure("CardTitulo.TCheckbutton", background=PANEL, foreground=FG, padding=(0, 4),
+        st.configure("CardTitulo.TCheckbutton", background=PANEL, foreground=FG, padding=(0, px(4)),
                      focuscolor=PANEL, font=S(11))
         st.map("CardTitulo.TCheckbutton", background=[("active", PANEL)],
                foreground=[("active", FG)])
@@ -6205,13 +6317,13 @@ class App(_BaseTk):
         # botones: secundario (borde suave) y principal (relleno con el acento)
         st.configure("TButton", background=PANEL, foreground=FG, bordercolor=LINEA2,
                      lightcolor=PANEL, darkcolor=PANEL, borderwidth=1, relief="solid",
-                     padding=(14, 6), focuscolor=PANEL, font=(ui, 10), width=0)
+                     padding=(px(14), px(6)), focuscolor=PANEL, font=(ui, 10), width=0)
         st.map("TButton", background=[("disabled", BG), ("pressed", LINEA), ("active", PANEL2)],
                bordercolor=[("disabled", LINEA), ("active", GRIS)],
                foreground=[("disabled", GRIS)],
                lightcolor=[("active", PANEL2)], darkcolor=[("active", PANEL2)])
         st.configure("Accent.TButton", background=ACENTO, foreground=TINTA, bordercolor=ACENTO,
-                     lightcolor=ACENTO, darkcolor=ACENTO, font=S(10), padding=(24, 8),
+                     lightcolor=ACENTO, darkcolor=ACENTO, font=S(10), padding=(px(24), px(8)),
                      focuscolor=ACENTO, relief="solid", width=0)
         st.map("Accent.TButton",
                background=[("disabled", LINEA), ("pressed", ACENTO3), ("active", ACENTO2)],
@@ -6221,12 +6333,12 @@ class App(_BaseTk):
                foreground=[("disabled", GRIS)])
         # lista
         st.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG,
-                     rowheight=32, borderwidth=0, lightcolor=PANEL, darkcolor=PANEL,
+                     rowheight=px(32), borderwidth=0, lightcolor=PANEL, darkcolor=PANEL,
                      bordercolor=PANEL, font=(ui, 10))
         st.map("Treeview", background=[("selected", ACENTO_OSC)], foreground=[("selected", FG)])
         st.configure("Treeview.Heading", background=PANEL, foreground=GRIS, relief="flat",
                      bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL, font=(ui, 9),
-                     padding=(2, 6))
+                     padding=(px(2), px(6)))
         st.map("Treeview.Heading", background=[("active", PANEL)], foreground=[("active", FG)])
         st.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
             ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
@@ -6235,19 +6347,19 @@ class App(_BaseTk):
         for orient in ("Vertical", "Horizontal"):
             n = f"{orient}.TScrollbar"
             st.configure(n, background=LINEA2, troughcolor=PANEL, bordercolor=PANEL,
-                         lightcolor=LINEA2, darkcolor=LINEA2, gripcount=0, arrowsize=8, relief="flat")
+                         lightcolor=LINEA2, darkcolor=LINEA2, gripcount=0, arrowsize=px(8), relief="flat")
             st.map(n, background=[("active", GRIS)], lightcolor=[("active", GRIS)],
                    darkcolor=[("active", GRIS)])
         st.configure("Horizontal.TProgressbar", troughcolor=LINEA, background=ACENTO,
-                     bordercolor=LINEA, lightcolor=ACENTO, darkcolor=ACENTO, thickness=4)
+                     bordercolor=LINEA, lightcolor=ACENTO, darkcolor=ACENTO, thickness=px(4))
         # campos
         st.configure("TEntry", fieldbackground=PANEL, foreground=FG, bordercolor=LINEA2,
-                     lightcolor=PANEL, darkcolor=PANEL, insertcolor=FG, padding=6)
+                     lightcolor=PANEL, darkcolor=PANEL, insertcolor=FG, padding=px(6))
         st.map("TEntry", bordercolor=[("focus", ACENTO)], lightcolor=[("focus", ACENTO)],
                darkcolor=[("focus", ACENTO)])
         st.configure("TCombobox", fieldbackground=PANEL, background=PANEL, foreground=FG,
                      bordercolor=LINEA2, lightcolor=PANEL, darkcolor=PANEL, arrowcolor=GRIS,
-                     padding=5)
+                     padding=px(5))
         st.map("TCombobox", fieldbackground=[("readonly", PANEL)], foreground=[("readonly", FG)],
                background=[("active", PANEL2), ("readonly", PANEL)],
                selectbackground=[("readonly", PANEL)], selectforeground=[("readonly", FG)],
@@ -6268,15 +6380,12 @@ class App(_BaseTk):
         las del tema clam: una imagen por estado, mezclada con el color de fondo."""
         self._n_ind = getattr(self, "_n_ind", 0) + 1
         nombre = f"indicador{self._n_ind}"
-        marcado = tk.PhotoImage(master=self, width=26, height=18)
-        vacio = tk.PhotoImage(master=self, width=26, height=18)
+        f = ESCALA[0]
+        marcado = tk.PhotoImage(master=self, width=round(26 * f), height=round(18 * f))
+        vacio = tk.PhotoImage(master=self, width=round(26 * f), height=round(18 * f))
+        paleta = (LINEA2, PANEL, ACENTO, TINTA)
         for img, on in ((vacio, False), (marcado, True)):
-            filas = []
-            for y in range(18):
-                filas.append("{" + " ".join(
-                    _pixel_indicador(x, y, clase == "Radiobutton", on, fondo) for x in range(26))
-                    + "}")
-            img.put(" ".join(filas))
+            img.put(_filas_indicador(clase == "Radiobutton", on, fondo, f, paleta))
         self._imgs_ind = getattr(self, "_imgs_ind", []) + [vacio, marcado]  # que no las borre Python
         st.element_create(nombre, "image", vacio, ("selected", marcado), sticky="w")
         st.layout(estilo, [(clase + ".padding", {"sticky": "nswe", "children": [
@@ -6306,17 +6415,17 @@ class App(_BaseTk):
         self.cfg["apariencia"] = self.v_apariencia.get()
         self.cambiar_tema("moderno")
 
-    def _tarjeta(self, padre, pad=20):
+    def _tarjeta(self, padre, pad=20):  # pad en píxeles de diseño
         """Tarjeta del tema moderno: superficie con borde de 1 px. Devuelve (marco, interior)."""
         marco = tk.Frame(padre, background=PANEL, highlightbackground=LINEA,
                          highlightcolor=LINEA, highlightthickness=1)
-        interior = ttk.Frame(marco, style="Card.TFrame", padding=pad)
+        interior = ttk.Frame(marco, style="Card.TFrame", padding=px(pad))
         interior.pack(fill="both", expand=True)
         return marco, interior
 
     def _armar_moderno(self):
         ui = self.fam
-        cont = ttk.Frame(self, padding=(28, 24, 28, 22))
+        cont = ttk.Frame(self, padding=(px(28), px(20), px(28), px(16)))
         cont.pack(fill="both", expand=True)
         # --- encabezado
         enc = ttk.Frame(cont)
@@ -6325,28 +6434,28 @@ class App(_BaseTk):
         tit.pack(side="left")
         ttk.Label(tit, text="PDF Master", style="Title.TLabel").pack(anchor="w")
         ttk.Label(tit, text="Convertí Word y PowerPoint a PDF, o uní todo en un solo archivo.",
-                  style="Muted.TLabel").pack(anchor="w", pady=(2, 0))
+                  style="Muted.TLabel").pack(anchor="w", pady=(px(2), 0))
         self.btn_mas = ttk.Button(enc, text="Más", command=self._abrir_menu)
         self.btn_mas.pack(side="right", anchor="n")
 
         # --- pie: progreso, estado y el botón principal (se empaqueta antes que el medio)
         self.fr_estado = pie = ttk.Frame(cont)
-        pie.pack(side="bottom", fill="x", pady=(20, 0))
+        pie.pack(side="bottom", fill="x", pady=(px(14), 0))
         self.barra = BarraFina(pie)
         self.barra.pack(fill="x")
         self.fr_accion = fila = ttk.Frame(pie)
-        fila.pack(fill="x", pady=(12, 0))
+        fila.pack(fill="x", pady=(px(12), 0))
         self.btn_conv = ttk.Button(fila, text="Convertir a PDF", style="Accent.TButton",
                                    command=self.convertir)
         self.btn_conv.pack(side="right")
         self.btn_detalles = ttk.Button(fila, text="Ver detalles", style="Link.TButton",
                                        command=self._alternar_log)
-        self.btn_detalles.pack(side="right", padx=(0, 16))
+        self.btn_detalles.pack(side="right", padx=(0, px(16)))
         self.lbl_status = ttk.Label(fila, textvariable=self.v_status, style="Muted.TLabel",
-                                    wraplength=520, justify="left")
+                                    wraplength=px(520), justify="left")
         self.lbl_status.pack(side="left")
         fila.bind("<Configure>", lambda e: self.lbl_status.configure(
-            wraplength=max(e.width - 380, 160)))
+            wraplength=max(e.width - px(380), px(160))))
 
         # --- registro (oculto hasta pedir los detalles)
         self.log_visible = False
@@ -6356,8 +6465,8 @@ class App(_BaseTk):
         marco_log.pack(fill="x")
         self.log = tk.Text(marco_log, height=6, state="disabled", wrap="word", background=PANEL,
                            foreground=GRIS, insertbackground=FG, selectbackground=ACENTO_OSC,
-                           selectforeground=FG, relief="flat", highlightthickness=0, padx=12,
-                           pady=10, font=(self.fam_mono, 9))
+                           selectforeground=FG, relief="flat", highlightthickness=0, padx=px(12),
+                           pady=px(10), font=(self.fam_mono, 9))
         self.log.tag_configure("ok", foreground=VERDE)
         self.log.tag_configure("error", foreground=ROJO)
         self.log.pack(fill="x")
@@ -6367,30 +6476,30 @@ class App(_BaseTk):
         # --- medio: la lista es lo único que se estira o se achica
         self.medio = medio = ttk.Frame(cont)
         medio.columnconfigure((0, 1), weight=1, uniform="tarjetas")
-        medio.rowconfigure(0, weight=1, minsize=180)
+        medio.rowconfigure(0, weight=1, minsize=px(180))
         marco, zona = self._tarjeta(medio, pad=0)
-        marco.grid(row=0, column=0, columnspan=2, sticky="nsew", pady=(22, 0))
+        marco.grid(row=0, column=0, columnspan=2, sticky="nsew", pady=(px(16), 0))
         self.vacio = ZonaSoltar(zona, self)
         self.btn_agregar = self.vacio.btn
-        self.fr_lista = ttk.Frame(zona, style="Card.TFrame", padding=(20, 14, 20, 8))
+        self.fr_lista = ttk.Frame(zona, style="Card.TFrame", padding=(px(20), px(12), px(20), px(6)))
         top = ttk.Frame(self.fr_lista, style="Card.TFrame")
         top.pack(fill="x")
         ttk.Label(top, text="Archivos", style="CardSection.TLabel").pack(side="left")
         ttk.Label(top, textvariable=self.v_estado, style="CardMuted.TLabel"
-                  ).pack(side="left", padx=(10, 0))
+                  ).pack(side="left", padx=(px(10), 0))
         ttk.Button(top, text="Agregar carpeta", style="CardLink.TButton", command=self.elegir
                    ).pack(side="right")
         ttk.Button(top, text="Agregar archivos", style="CardLink.TButton",
-                   command=self.elegir_archivos).pack(side="right", padx=(0, 14))
-        tk.Frame(self.fr_lista, background=LINEA, height=1).pack(fill="x", pady=(10, 0))
+                   command=self.elegir_archivos).pack(side="right", padx=(0, px(14)))
+        tk.Frame(self.fr_lista, background=LINEA, height=1).pack(fill="x", pady=(px(10), 0))
         # acciones de la lista: se empaquetan antes que la tabla, así nunca quedan cortadas
         self.fr_acciones = fb = ttk.Frame(self.fr_lista, style="Card.TFrame")
-        fb.pack(side="bottom", fill="x", pady=(4, 0))
+        fb.pack(side="bottom", fill="x", pady=(px(4), 0))
         for texto, cmd in (("Vaciar", self.vaciar), ("Quitar", self.quitar),
                            ("Bajar", lambda: self.mover(1)), ("Subir", lambda: self.mover(-1)),
                            ("Ordenar", self.ordenar), ("Marcar todos", self.marcar_todos)):
             ttk.Button(fb, text=texto, style="CardQuiet.TButton", command=cmd
-                       ).pack(side="right", padx=(8, 0))
+                       ).pack(side="right", padx=(px(8), 0))
         # la tabla va en un marco de alto exacto: siempre filas enteras, nunca una partida
         self.fr_tabla = tk.Frame(self.fr_lista, background=PANEL)
         self.fr_tabla.pack(fill="both", expand=True)
@@ -6399,9 +6508,9 @@ class App(_BaseTk):
         cols = ("nombre", "tipo", "pags", "tam", "rango")
         self.tabla = ttk.Treeview(cuerpo, columns=cols, show="headings", selectmode="extended",
                                   height=1)
-        for c, txt, w, anc in (("nombre", "Archivo", 300, "w"), ("tipo", "Tipo", 100, "w"),
-                               ("pags", "Páginas", 90, "e"), ("tam", "Tamaño", 90, "e"),
-                               ("rango", "Páginas a usar", 140, "w")):
+        for c, txt, w, anc in (("nombre", "Archivo", px(300), "w"), ("tipo", "Tipo", px(100), "w"),
+                               ("pags", "Páginas", px(90), "e"), ("tam", "Tamaño", px(90), "e"),
+                               ("rango", "Páginas a usar", px(140), "w")):
             self.tabla.heading(c, text=txt, anchor=anc)
             self.tabla.column(c, width=w, anchor=anc, stretch=(c == "nombre"))
         sb = ttk.Scrollbar(cuerpo, command=self.tabla.yview)
@@ -6412,25 +6521,25 @@ class App(_BaseTk):
         self.tabla.bind("<Double-1>", self._doble_clic)
         self._alto_cabecera = None
         self.fr_tabla.bind("<Configure>", lambda e: self._ajustar_tabla(e.height))
-        self.vacio.pack(fill="both", expand=True, padx=20, pady=20)
+        self.vacio.pack(fill="both", expand=True, padx=px(20), pady=px(20))
 
         # --- dónde guardar (columna izquierda)
-        marco, c = self._tarjeta(medio)
-        marco.grid(row=1, column=0, sticky="nsew", pady=(16, 0), padx=(0, 8))
+        marco, c = self._tarjeta(medio, pad=16)
+        marco.grid(row=1, column=0, sticky="nsew", pady=(px(16), 0), padx=(0, px(8)))
         cab = ttk.Frame(c, style="Card.TFrame")
         cab.pack(fill="x")
         ttk.Label(cab, text="Dónde guardar", style="CardSection.TLabel").pack(side="left")
         ttk.Button(cab, text="Elegir carpeta…", style="CardLink.TButton",
                    command=self.elegir_salida).pack(side="right")
         fs = ttk.Frame(c, style="Card.TFrame")
-        fs.pack(fill="x", pady=(6, 0))
+        fs.pack(fill="x", pady=(px(6), 0))
         for texto, valor in (("Junto al original", "junto"), ("Subcarpeta", "subcarpeta"),
                              ("Otra carpeta", "otra")):
             ttk.Radiobutton(fs, text=texto, value=valor, variable=self.v_salida_modo,
                             command=self._radio_otra if valor == "otra" else None,
-                            style="Card.TRadiobutton").pack(side="left", padx=(0, 4))
+                            style="Card.TRadiobutton").pack(side="left", padx=(0, px(4)))
         fd = ttk.Frame(c, style="Card.TFrame")
-        fd.pack(fill="x", pady=(6, 0))
+        fd.pack(fill="x", pady=(px(6), 0))
         fa = ttk.Frame(fd, style="Card.TFrame")
         fa.pack(side="right", anchor="n")
         self.btn_abrir = ttk.Button(fa, text="Abrir carpeta", style="CardLink.TButton",
@@ -6439,17 +6548,17 @@ class App(_BaseTk):
         self.btn_fusion = ttk.Button(fa, text="Abrir el PDF unido", style="CardLink.TButton",
                                      command=self.abrir_fusion)
         ttk.Label(fd, textvariable=self.v_destino, style="CardMuted.TLabel", justify="left",
-                  wraplength=250).pack(side="left", anchor="w")
+                  wraplength=px(250)).pack(side="left", anchor="w")
         fo = ttk.Frame(c, style="Card.TFrame")
-        fo.pack(fill="x", pady=(6, 0))
+        fo.pack(fill="x", pady=(px(6), 0))
         ttk.Checkbutton(fo, text="Abrir al terminar", variable=self.v_abrir,
                         style="Card.TCheckbutton").pack(side="left")
         ttk.Checkbutton(fo, text="Reemplazar si ya existe", variable=self.v_sobrescribir,
-                        style="Card.TCheckbutton").pack(side="left", padx=(20, 0))
+                        style="Card.TCheckbutton").pack(side="left", padx=(px(20), 0))
 
         # --- unir (columna derecha, se despliega)
-        marco, c = self._tarjeta(medio)
-        marco.grid(row=1, column=1, sticky="nsew", pady=(16, 0), padx=(8, 0))
+        marco, c = self._tarjeta(medio, pad=16)
+        marco.grid(row=1, column=1, sticky="nsew", pady=(px(16), 0), padx=(px(8), 0))
         c.columnconfigure(0, weight=1)
         self.chk_fusion = ttk.Frame(c, style="Card.TFrame")
         self.chk_fusion.grid(row=0, column=0, sticky="ew")
@@ -6457,13 +6566,13 @@ class App(_BaseTk):
                         command=self._alternar_fusion, style="CardTitulo.TCheckbutton"
                         ).pack(side="left")
         ttk.Label(self.chk_fusion, text="en el orden de la lista", style="CardMuted.TLabel"
-                  ).pack(side="left", padx=(10, 0))
-        self.fr_fusion = ttk.Frame(c, style="Card.TFrame", padding=(0, 6, 0, 0))
+                  ).pack(side="left", padx=(px(10), 0))
+        self.fr_fusion = ttk.Frame(c, style="Card.TFrame", padding=(0, px(6), 0, 0))
         self.fr_fusion.grid(row=1, column=0, sticky="ew")
         a = ttk.Frame(self.fr_fusion, style="Card.TFrame")
-        a.pack(fill="x", pady=(0, 2))
+        a.pack(fill="x", pady=(0, px(2)))
         ttk.Label(a, text="Nombre", style="Card.TLabel").pack(side="left")
-        ttk.Entry(a, textvariable=self.v_nombre, width=22).pack(side="left", padx=8)
+        ttk.Entry(a, textvariable=self.v_nombre, width=22).pack(side="left", padx=px(8))
         ttk.Label(a, text=".pdf", style="CardMuted.TLabel").pack(side="left")
         ttk.Checkbutton(self.fr_fusion, variable=self.v_blanco, style="Card.TCheckbutton",
                         text="Hoja en blanco tras documentos impares").pack(anchor="w")
@@ -6471,7 +6580,7 @@ class App(_BaseTk):
                         text="Total de páginas par").pack(anchor="w")
         ttk.Checkbutton(self.fr_fusion, text="Pie de página", variable=self.v_usar_pie,
                         style="Card.TCheckbutton").pack(anchor="w")
-        ttk.Entry(self.fr_fusion, textvariable=self.v_pie).pack(fill="x", pady=(0, 2))
+        ttk.Entry(self.fr_fusion, textvariable=self.v_pie).pack(fill="x", pady=(0, px(2)))
         ttk.Label(self.fr_fusion, style="CardChico.TLabel",
                   text="Podés usar [PAGINA] [TOTAL] [ARCHIVO]").pack(anchor="w")
         medio.pack(fill="both", expand=True)
@@ -6485,7 +6594,7 @@ class App(_BaseTk):
             return
         w = tk.Toplevel(self)
         w.title(titulo)
-        w.geometry(tam)
+        geo_ventana(w, *map(int, tam.split("x")))
         w.configure(background=BG)
         barra_oscura(w)
         setattr(self, attr, w)
@@ -6591,7 +6700,7 @@ class App(_BaseTk):
 
     def _tab_auto(self, t):
         ttk.Label(t, text=tx("CARPETAS AUTOMÁTICAS"), style="Title.TLabel").pack(anchor="w")
-        ttk.Label(t, style="Muted.TLabel", wraplength=700, justify="left",
+        ttk.Label(t, style="Muted.TLabel", wraplength=px(700), justify="left",
                   text="Cada carpeta vigilada procesa sola lo que le pongas. Los resultados van a "
                        "“salida”, los originales a “procesados” y los que fallan a “con_error”. "
                        "Funciona mientras el programa esté abierto."
@@ -6636,14 +6745,34 @@ class App(_BaseTk):
 
     # ------------------------------------------------------------ comportamiento
     def _alternar_fusion(self):
+        antes = self.winfo_reqheight() if self.tema == "moderno" else 0
         if self.v_fusionar.get():
             self.fr_fusion.grid()
             self._crecer()
         else:
             self.fr_fusion.grid_remove()
+        if self.tema == "moderno" and self._listo:
+            self._acomodar_alto(antes, self.v_fusionar.get())
         if self._listo:
             self.decir_accion("unir_si" if self.v_fusionar.get() else "unir_no")
         self._actualizar_destino()
+
+    def _acomodar_alto(self, antes, abierto):
+        """Moderno: al desplegar o cerrar Unir la ventana crece (o se achica) lo mismo que la
+        tarjeta, sin pasarse de la pantalla ni bajar del mínimo."""
+        self.update_idletasks()
+        delta = self.winfo_reqheight() - antes
+        if not delta or self.state() != "normal":
+            return
+        tope = self.winfo_screenheight() - px(80)
+        minimo = min(self.minsize()[1], tope)
+        if abierto:
+            self._alto_previo = self.winfo_height()
+            alto = min(self.winfo_height() + delta, tope)
+        else:  # al cerrar vuelve al alto de antes de desplegar
+            alto = max(getattr(self, "_alto_previo", None) or (self.winfo_height() + delta), minimo)
+            self._alto_previo = None
+        self.geometry(f"{self.winfo_width()}x{max(alto, minimo)}")
 
     def _alternar_log(self):
         if self.log_visible:
@@ -6804,16 +6933,12 @@ class App(_BaseTk):
 
     def _ajustar_tabla(self, alto):
         """Tema moderno: la tabla muestra filas enteras (nunca una partida a la mitad)."""
-        if alto < 40 or self.tema != "moderno":
+        if alto < px(40) or self.tema != "moderno":
             return
-        fila = 32
-        if self._alto_cabecera is None:
-            self.tabla.configure(height=1)
-            self.update_idletasks()
-            self._alto_cabecera = max(self.tabla.winfo_reqheight() - fila, 20)
-        n = max((alto - self._alto_cabecera) // fila, 1)
+        fila, cab = self._medidas_tabla()
+        n = max((alto - cab) // fila, 1)
         self.tabla.configure(height=n)
-        self.cuerpo_tabla.place(x=0, y=0, relwidth=1, height=self._alto_cabecera + n * fila)
+        self.cuerpo_tabla.place(x=0, y=0, relwidth=1, height=cab + n * fila)
 
     def _mostrar_vacio(self, vacio):
         if self.tema == "moderno":

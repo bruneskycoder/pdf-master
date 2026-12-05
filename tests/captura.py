@@ -87,7 +87,11 @@ Más material en la [página de la cátedra](https://ejemplo.org/catedra) y en `
 
 
 app = pm.App()  # sin configuración guardada: arranca en el tema por defecto (moderno)
-app.geometry(os.environ.get("GEO", "920x780+0+0"))
+if os.environ.get("GEO"):
+    app.geometry(os.environ["GEO"])
+else:  # el tamaño por defecto del programa, arriba a la izquierda
+    app.update()
+    app.geometry(f"{app.winfo_width()}x{app.winfo_height()}+0+0")
 
 
 def cargar_demo():
@@ -163,7 +167,6 @@ def m_oscuro():
     app._win_md.destroy()
     app.cfg["apariencia"] = "oscuro"
     app.cambiar_tema("moderno")
-    app.geometry(os.environ.get("GEO", "920x780+0+0"))
     app.after(700, lambda: (foto(app, "oscuro_principal"), app.after(100, m_retro)))
 
 

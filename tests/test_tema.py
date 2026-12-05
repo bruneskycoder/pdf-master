@@ -447,6 +447,7 @@ def test_zona_vacia_y_lista_en_moderno(app_moderno, tmp_path):
 
 
 # ----------------------------------------------------------- layout de la ventana principal
+@pytest.mark.parametrize("app_moderno", [1.0], indirect=True)
 @pytest.mark.parametrize("alto,minimo", [(790, 5), (700, 4)])
 def test_layout_moderno_filas_enteras_y_acciones_visibles(app_moderno, tmp_path, alto, minimo):
     a = app_moderno
@@ -462,7 +463,7 @@ def test_layout_moderno_filas_enteras_y_acciones_visibles(app_moderno, tmp_path,
         zona.winfo_rooty() + zona.winfo_height()
     filas = int(a.tabla.cget("height"))
     assert filas >= minimo, filas
-    assert (a.cuerpo_tabla.winfo_height() - a._alto_cabecera) % 32 == 0
+    assert (a.cuerpo_tabla.winfo_height() - a._alto_cabecera) % a._alto_fila == 0
     assert a.cuerpo_tabla.winfo_height() <= a.fr_tabla.winfo_height()
     fondo = a.winfo_rooty() + a.winfo_height()
     for w in _todos(a):
@@ -523,3 +524,135 @@ def test_resaltado_del_lector_en_moderno(app_moderno, pm, tmp_path):
     assert _esperar(a, lambda: "mundo" in w.caja.get("1.0", "end"))
     assert w.caja.tag_cget("hallazgo", "background") == pm.PALETAS["claro"]["RESALTE"]
     assert w.caja.tag_cget("actual", "foreground") == pm.PALETAS["claro"]["ACENTO"]
+
+
+# ------------------------------------------------------------- escala de pantalla (DPI)
+def _revisar_layout(a, minimo_filas):
+    zona = a.fr_lista.master.master
+    assert a.fr_acciones.winfo_ismapped()
+    assert a.fr_acciones.winfo_rooty() + a.fr_acciones.winfo_height() <= \
+        zona.winfo_rooty() + zona.winfo_height()
+    filas = int(a.tabla.cget("height"))
+    assert filas >= minimo_filas, (filas, a.winfo_height(), a.winfo_screenheight())
+    assert (a.cuerpo_tabla.winfo_height() - a._alto_cabecera) % a._alto_fila == 0
+    assert a.cuerpo_tabla.winfo_height() <= a.fr_tabla.winfo_height()
+    fondo, derecha = a.winfo_rooty() + a.winfo_height(), a.winfo_rootx() + a.winfo_width()
+    for w in _todos(a):
+        if isinstance(w, tk.Toplevel) or not w.winfo_ismapped():
+            continue
+        assert w.winfo_rooty() + w.winfo_height() <= fondo, (w, w.winfo_class())
+        assert w.winfo_rootx() + w.winfo_width() <= derecha, (w, w.winfo_class())
+    return filas
+
+
+def a_px(a):
+    return round(80 * a.escala)
+
+
+def _con_archivos(a, tmp_path):
+    a.agregar_rutas(_crear_archivos(tmp_path, tuple(f"Doc {i}.docx" for i in range(9))))
+    for _ in range(3):
+        a.update()
+        time.sleep(0.05)
+
+
+@pytest.mark.parametrize("app_moderno", [1.0, 1.25, 1.5], indirect=True)
+def test_layout_moderno_a_cada_escala_con_el_tamano_por_defecto(app_moderno, pm, tmp_path):
+    import tkinter.font as tkfont
+    a = app_moderno
+    assert a.escala == pm.ESCALA[0] == float(a.tk.call("tk", "scaling")) / (96 / 72) or \
+        abs(a.escala - float(a.tk.call("tk", "scaling")) * 72 / 96) < 0.01
+    _con_archivos(a, tmp_path)
+    # 5 filas, salvo que la pantalla sea demasiado baja para 5 (escala alta en una pantalla chica)
+    cabe = a._alto_para(5) <= a.winfo_screenheight() - pm.px(80)
+    filas = _revisar_layout(a, 5 if cabe else 3)
+    assert cabe or filas >= 3
+    linea = tkfont.Font(root=a, family=a.fam, size=10).metrics("linespace")
+    assert a._alto_fila >= linea + 8
+    izq, der = a.btn_abrir.master.master.master.master, a.chk_fusion.master.master
+    assert abs(izq.winfo_width() - der.winfo_width()) <= 1
+    assert izq.winfo_rooty() == der.winfo_rooty()
+    assert der.winfo_rootx() - (izq.winfo_rootx() + izq.winfo_width()) == pm.px(16)
+    assert a.barra.winfo_reqheight() == pm.px(4)
+
+
+@pytest.mark.parametrize("app_moderno", [1.0, 1.25, 1.5], indirect=True)
+def test_el_minimo_de_la_ventana_garantiza_tres_filas_y_las_acciones(app_moderno, tmp_path):
+    a = app_moderno
+    _con_archivos(a, tmp_path)
+    ancho, alto = a.minsize()
+    a.geometry(f"{ancho}x{alto}")
+    for _ in range(3):
+        a.update()
+        time.sleep(0.05)
+    _revisar_layout(a, 3)
+
+
+@pytest.mark.parametrize("app_moderno", [1.0, 1.5], indirect=True)
+def test_desplegar_unir_agranda_la_ventana_y_todo_sigue_a_la_vista(app_moderno, tmp_path):
+    a = app_moderno
+    _con_archivos(a, tmp_path)
+    alto0 = a.winfo_height()
+    a.v_fusionar.set(True)
+    a._alternar_fusion()
+    for _ in range(3):
+        a.update()
+        time.sleep(0.05)
+    assert a.winfo_height() >= alto0
+    # si la pantalla no da para 3 filas con Unir abierto, la ventana queda en el máximo
+    cabe = a._alto_para(3) <= a.winfo_screenheight() - a_px(a)
+    _revisar_layout(a, 3 if cabe else 1)
+    a.v_fusionar.set(False)
+    a._alternar_fusion()
+    for _ in range(3):
+        a.update()
+        time.sleep(0.05)
+    assert a.winfo_height() == alto0
+    _revisar_layout(a, 5 if a._alto_para(5) <= a.winfo_screenheight() - a_px(a) else 3)
+
+
+@pytest.mark.parametrize("app_moderno", [1.5], indirect=True)
+def test_los_indicadores_y_la_zona_vacia_se_escalan(app_moderno, pm):
+    a = app_moderno
+    assert a.vacio.winfo_reqheight() == pm.px(190)
+    assert all(int(i.width()) == round(26 * 1.5) for i in a._imgs_ind)
+
+
+def test_retro_no_se_escala(app, pm):
+    assert app.escala == 1.0 and pm.ESCALA[0] == 1.0 and pm.px(32) == 32
+    assert abs(float(app.tk.call("tk", "scaling")) - 96 / 72) < 0.01
+
+
+def test_la_ventana_declara_dpi_en_windows_y_no_rompe_fuera(pm, monkeypatch):
+    llamadas = []
+    falso = types.ModuleType("ctypes")
+    falso.windll = types.SimpleNamespace(
+        shcore=types.SimpleNamespace(SetProcessDpiAwareness=lambda v: llamadas.append(("shcore", v))),
+        user32=types.SimpleNamespace(SetProcessDPIAware=lambda: llamadas.append("user32")))
+    monkeypatch.setitem(sys.modules, "ctypes", falso)
+    monkeypatch.setattr(pm, "ES_WINDOWS", False)
+    assert pm.declarar_dpi() is False and llamadas == []
+    monkeypatch.setattr(pm, "ES_WINDOWS", True)
+    assert pm.declarar_dpi() is True and llamadas == [("shcore", 1)]
+    llamadas.clear()
+
+    def falla(v):
+        raise OSError("sin shcore")
+    falso.windll.shcore.SetProcessDpiAwareness = falla
+    assert pm.declarar_dpi() is True and llamadas == ["user32"]  # reserva
+    falso.windll.user32.SetProcessDPIAware = lambda: 1 / 0
+    assert pm.declarar_dpi() is False  # ninguna sirve: no se rompe
+    monkeypatch.setitem(sys.modules, "ctypes", None)  # ni ctypes
+    assert pm.declarar_dpi() is False
+
+
+def test_la_app_declara_dpi_antes_de_crear_la_ventana(pm, tmp_path, monkeypatch):
+    from test_gui import _crear_app
+    llamadas = []
+    monkeypatch.setattr(pm, "declarar_dpi", lambda: llamadas.append(1))
+    a = _crear_app(pm, tmp_path, monkeypatch, "{}")
+    try:
+        assert llamadas == [1]
+    finally:
+        a.destroy()
+        pm.ESCALA[0] = 1.0

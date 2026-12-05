@@ -8,12 +8,13 @@ tk = pytest.importorskip("tkinter")
 ES_WINDOWS = sys.platform.startswith("win")
 
 
-def _crear_app(pm, tmp_path, monkeypatch, config):
+def _crear_app(pm, tmp_path, monkeypatch, config, escala=None):
     monkeypatch.setattr(pm, "CONFIG", tmp_path / "config.json")
     (tmp_path / "config.json").write_text(config, encoding="utf-8")
     monkeypatch.setattr(pm, "HAY_DND", False)
     monkeypatch.setattr(pm.App, "_preparar_dnd", lambda self: None)
     monkeypatch.setattr(pm.App, "ARRANQUE", False)
+    monkeypatch.setattr(pm.App, "ESCALA_FORZADA", escala)  # None: la escala real de la pantalla
     monkeypatch.setattr(pm, "modo_efectos", lambda cfg: cfg.get("efectos", "completos")
                         if cfg.get("efectos") is not False else "apagados")
     try:
@@ -42,15 +43,18 @@ def app(pm, tmp_path, monkeypatch):
     yield a
     a.destroy()
     pm.cargar_tema({"tema": "retro"})  # el módulo vuelve a su paleta de origen
+    pm.ESCALA[0] = 1.0
 
 
 @pytest.fixture
-def app_moderno(pm, tmp_path, monkeypatch):
-    """La ventana principal con el tema por defecto (moderno): sin tema en la configuración."""
-    a = _crear_app(pm, tmp_path, monkeypatch, '{"doctor": false}')
+def app_moderno(request, pm, tmp_path, monkeypatch):
+    """La ventana principal con el tema por defecto (moderno): sin tema en la configuración.
+    Con parametrize indirecto se fuerza la escala (1.0 = 96 ppp, 1.25 = 120, 1.5 = 144)."""
+    a = _crear_app(pm, tmp_path, monkeypatch, '{"doctor": false}', getattr(request, "param", None))
     yield a
     a.destroy()
     pm.cargar_tema({"tema": "retro"})
+    pm.ESCALA[0] = 1.0
 
 
 def test_usa_las_fuentes_incluidas(app):
