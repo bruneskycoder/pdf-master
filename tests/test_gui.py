@@ -8,13 +8,13 @@ tk = pytest.importorskip("tkinter")
 ES_WINDOWS = sys.platform.startswith("win")
 
 
-@pytest.fixture
-def app(pm, tmp_path, monkeypatch):
+def _crear_app(pm, tmp_path, monkeypatch, config, escala=None):
     monkeypatch.setattr(pm, "CONFIG", tmp_path / "config.json")
-    (tmp_path / "config.json").write_text('{"doctor": false}', encoding="utf-8")  # el Dr. Fósforo tiene sus pruebas aparte
+    (tmp_path / "config.json").write_text(config, encoding="utf-8")
     monkeypatch.setattr(pm, "HAY_DND", False)
     monkeypatch.setattr(pm.App, "_preparar_dnd", lambda self: None)
     monkeypatch.setattr(pm.App, "ARRANQUE", False)
+    monkeypatch.setattr(pm.App, "ESCALA_FORZADA", escala)  # None: la escala real de la pantalla
     monkeypatch.setattr(pm, "modo_efectos", lambda cfg: cfg.get("efectos", "completos")
                         if cfg.get("efectos") is not False else "apagados")
     try:
@@ -32,8 +32,29 @@ def app(pm, tmp_path, monkeypatch):
         except tk.TclError as e2:
             pytest.fail(f"Tk no arrancó en Windows dos veces seguidas: {e} / {e2}")
     a.update()
+    return a
+
+
+@pytest.fixture
+def app(pm, tmp_path, monkeypatch):
+    """La ventana principal en el tema retro (el de las pruebas de efectos y del Dr. Fósforo).
+    El Dr. Fósforo tiene sus pruebas aparte: acá está callado."""
+    a = _crear_app(pm, tmp_path, monkeypatch, '{"doctor": false, "tema": "retro"}')
     yield a
     a.destroy()
+    pm.cargar_tema({"tema": "retro"})  # el módulo vuelve a su paleta de origen
+    pm.ESCALA[0] = 1.0
+
+
+@pytest.fixture
+def app_moderno(request, pm, tmp_path, monkeypatch):
+    """La ventana principal con el tema por defecto (moderno): sin tema en la configuración.
+    Con parametrize indirecto se fuerza la escala (1.0 = 96 ppp, 1.25 = 120, 1.5 = 144)."""
+    a = _crear_app(pm, tmp_path, monkeypatch, '{"doctor": false}', getattr(request, "param", None))
+    yield a
+    a.destroy()
+    pm.cargar_tema({"tema": "retro"})
+    pm.ESCALA[0] = 1.0
 
 
 def test_usa_las_fuentes_incluidas(app):
