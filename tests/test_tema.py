@@ -1,0 +1,525 @@
+"""Los dos temas: moderno (por defecto, el que se muestra) y retro (escondido), el cambio entre
+ellos, el contraste de las paletas y las ventanas secundarias en moderno.
+Se saltea si no hay pantalla (en Linux, correr con xvfb-run)."""
+import json
+import sys
+import time
+import types
+
+import pytest
+
+tk = pytest.importorskip("tkinter")
+from test_gui import app, app_moderno  # noqa: E402,F401  (los fixtures de la ventana principal)
+
+
+@pytest.fixture(autouse=True)
+def paleta_de_origen(pm):
+    yield
+    pm.cargar_tema({"tema": "retro"})
+
+
+def _esperar(app, condicion, segundos=6):
+    fin = time.time() + segundos
+    while time.time() < fin and not condicion():
+        app.update()
+        time.sleep(0.02)
+    return condicion()
+
+
+def _tipear(app, teclas):
+    """Simula teclas sobre la ventana principal (llama al manejador, como lo haría Tk)."""
+    for k in teclas:
+        app._tecla_secreta(types.SimpleNamespace(keysym=k, widget=app))
+
+
+KONAMI = ["Up", "Up", "Down", "Down", "Left", "Right", "Left", "Right", "b", "a"]
+
+
+def _crear_archivos(tmp_path, nombres=("TP 2.pdf", "TP 10.pdf", "Apunte.docx")):
+    carpeta = tmp_path / "Año 2026"
+    carpeta.mkdir()
+    for n in nombres:
+        (carpeta / n).write_bytes(b"x")
+    return [str(carpeta / n) for n in nombres]
+
+
+# ------------------------------------------------------------------ el tema por defecto
+def test_el_tema_por_defecto_es_moderno(pm, app_moderno):
+    assert pm.tema_de({}) == "moderno"
+    assert pm.tema_de({"tema": "cualquier cosa"}) == "moderno"
+    assert pm.tema_de({"tema": "retro"}) == "retro"
+    assert app_moderno.tema == "moderno"
+    assert pm.BG == pm.PALETAS["claro"]["BG"]  # en Linux, la apariencia automática es clara
+    assert app_moderno.fam == app_moderno.fam_titulo != "VT323"
+    assert "Share Tech Mono" not in (app_moderno.fam, app_moderno.fam_mono)
+
+
+def test_moderno_no_tiene_nada_de_lo_satirico(app_moderno):
+    a = app_moderno
+    assert (a.teatro, a.hackeo, a.arranque, a.crt, a.doctor, a.guion) == (None,) * 6
+    assert a.efectos == "apagados"
+    assert not hasattr(a, "enc") and not hasattr(a, "lbl_sis")
+    # no hay tareas programadas de la sátira (reposo, reloj, latido del doctor, ataques)
+    tareas = []
+    for t in a.tk.splitlist(a.tk.call("after", "info")):
+        tareas.append(str(a.tk.call("after", "info", t)))
+    for prohibida in ("reposo", "_tic", "latido", "ataque", "falla", "saludar", "Arranque"):
+        assert not any(prohibida in t for t in tareas), (prohibida, tareas)
+    a.update()
+    a._iniciar(lambda emit: None, ())  # trabajar tampoco levanta pantallas de efectos
+    a.update()
+    assert a.teatro is None and a.hackeo is None
+
+
+def test_convertir_en_moderno_arranca_directo(app_moderno, pm, tmp_path, monkeypatch):
+    a = app_moderno
+    a.agregar_rutas(_crear_archivos(tmp_path, ("A.pdf", "B.pdf")))
+    a.v_fusionar.set(True)
+    llamadas = []
+    monkeypatch.setattr(a, "_iniciar", lambda f, args: llamadas.append((f, args)))
+    monkeypatch.setattr(pm, "Hackeo", lambda *x, **k: pytest.fail("no hay modo intrusión"))
+    a.convertir()
+    assert len(llamadas) == 1 and llamadas[0][0] is pm.trabajo
+    assert a.hackeo is None
+    assert a.v_status.get() == "Trabajando…"
+
+
+# ------------------------------------------------------------------------- contraste
+def _luz(h):
+    c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def _contraste(a, b):
+    la, lb = sorted((_luz(a), _luz(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+# (texto, fondo): todos los pares en los que el programa pone texto
+PARES = [("FG", "BG"), ("FG", "PANEL"), ("FG", "PANEL2"), ("FG", "ACENTO_OSC"), ("FG", "RESALTE"),
+         ("GRIS", "BG"), ("GRIS", "PANEL"), ("GRIS", "PANEL2"),
+         ("ACENTO", "BG"), ("ACENTO", "PANEL"), ("ACENTO", "ACENTO_OSC"),
+         ("ACENTO2", "BG"), ("ACENTO2", "PANEL"),
+         ("TINTA", "ACENTO"), ("TINTA", "ACENTO2"), ("TINTA", "ACENTO3"), ("TINTA", "AMBAR"),
+         ("ROJO", "BG"), ("ROJO", "PANEL"), ("VERDE", "BG"), ("VERDE", "PANEL"),
+         ("AMBAR", "BG"), ("AMBAR", "PANEL")]
+
+
+@pytest.mark.parametrize("paleta", ["claro", "oscuro"])
+def test_contraste_wcag_de_las_paletas_modernas(pm, paleta):
+    p = pm.PALETAS[paleta]
+    fallan = {f"{t} sobre {f}": round(_contraste(p[t], p[f]), 2) for t, f in PARES
+              if _contraste(p[t], p[f]) < 4.5}
+    assert not fallan, fallan
+
+
+def test_contraste_del_tema_retro(pm):
+    p = pm.PALETAS["retro"]
+    for t, f in (("FG", "BG"), ("GRIS", "BG"), ("ACENTO", "BG"), ("VERDE", "BG"), ("ROJO", "BG"),
+                 ("AMBAR", "BG"), ("TINTA", "ACENTO")):
+        assert _contraste(p[t], p[f]) >= 4.5, (t, f)
+
+
+def test_las_paletas_tienen_todos_los_nombres(pm):
+    for nombre, paleta in pm.PALETAS.items():
+        assert set(paleta) == set(pm.NOMBRES_PALETA), nombre
+
+
+# --------------------------------------------------------------------- claro u oscuro
+def _falso_winreg(monkeypatch, pm, valor):
+    fake = types.ModuleType("winreg")
+    fake.HKEY_CURRENT_USER = 1
+    fake.OpenKey = lambda *a: "clave"
+    fake.QueryValueEx = lambda clave, nombre: (valor, 4) if nombre == "AppsUseLightTheme" else 1 / 0
+    fake.CloseKey = lambda clave: None
+    monkeypatch.setitem(sys.modules, "winreg", fake)
+    monkeypatch.setattr(pm, "ES_WINDOWS", True)
+
+
+def test_apariencia_automatica_sigue_a_windows(pm, monkeypatch):
+    _falso_winreg(monkeypatch, pm, 0)
+    assert pm.paleta_de({}) == "oscuro"
+    assert pm.paleta_de({"apariencia": "auto"}) == "oscuro"
+    assert pm.paleta_de({"apariencia": "claro"}) == "claro"
+    pm.cargar_tema({})
+    assert pm.BG == pm.PALETAS["oscuro"]["BG"] and pm.TEMA_OSCURO is True
+    _falso_winreg(monkeypatch, pm, 1)
+    assert pm.paleta_de({}) == "claro"
+    assert pm.paleta_de({"apariencia": "oscuro"}) == "oscuro"
+    pm.cargar_tema({})
+    assert pm.BG == pm.PALETAS["claro"]["BG"] and pm.TEMA_OSCURO is False
+    assert pm.paleta_de({"tema": "retro"}) == "retro"  # retro no depende de Windows
+
+
+def test_apariencia_si_falla_el_registro_o_no_es_windows(pm, monkeypatch):
+    monkeypatch.setattr(pm, "ES_WINDOWS", False)
+    assert pm.paleta_de({}) == "claro"
+    monkeypatch.setattr(pm, "ES_WINDOWS", True)
+    monkeypatch.setitem(sys.modules, "winreg", None)  # import falla
+    assert pm.windows_usa_tema_oscuro() is False
+
+
+def test_apariencia_desde_el_menu(app_moderno, pm):
+    a = app_moderno
+    a.v_apariencia.set("oscuro")
+    a._cambiar_apariencia()
+    a.update()
+    assert pm.BG == pm.PALETAS["oscuro"]["BG"] and a.tema == "moderno"
+    assert str(a.cget("background")).lower() == pm.PALETAS["oscuro"]["BG"].lower()
+    assert json.loads(pm.CONFIG.read_text(encoding="utf-8"))["apariencia"] == "oscuro"
+    a.v_apariencia.set("claro")
+    a._cambiar_apariencia()
+    assert pm.BG == pm.PALETAS["claro"]["BG"]
+
+
+# ---------------------------------------------------------------------- textos del tema
+def test_tx_saca_corchetes_y_mayusculas_solo_en_moderno(pm):
+    antes = pm.TEMA_ACTUAL[0]
+    try:
+        pm.TEMA_ACTUAL[0] = "retro"
+        assert pm.tx("[ + AGREGAR FOTOS ]") == "[ + AGREGAR FOTOS ]"
+        pm.TEMA_ACTUAL[0] = "moderno"
+        for original, esperado in (("[ + AGREGAR FOTOS ]", "Agregar fotos"),
+                                   ("[ CONVERTIR A PDF ]", "Convertir a PDF"),
+                                   ("[Quitar regla]", "Quitar regla"), ("[A+]", "A+"),
+                                   ("LECTOR DE MARKDOWN", "Lector de Markdown"),
+                                   ("ESCÁNER DE DOCUMENTOS", "Escáner de documentos"),
+                                   ("[ ABRIR… ]", "Abrir…")):
+            assert pm.tx(original) == esperado
+    finally:
+        pm.TEMA_ACTUAL[0] = antes
+
+
+# ------------------------------------------------------------------ el código escondido
+def test_konami_activa_el_modo_retro(app_moderno, pm):
+    a = app_moderno
+    _tipear(a, KONAMI)
+    assert a.tema == "retro" and a.transicion is not None  # empieza el encendido de CRT
+    assert pm.BG == pm.PALETAS["retro"]["BG"]
+    assert _esperar(a, lambda: a.transicion is None)
+    assert a.doctor is not None and a.guion is not None
+    assert json.loads(pm.CONFIG.read_text(encoding="utf-8"))["tema"] == "retro"
+
+
+def test_konami_acepta_mayusculas(app_moderno):
+    _tipear(app_moderno, KONAMI[:8] + ["B", "A"])
+    assert app_moderno.tema == "retro"
+
+
+def test_konami_con_eventos_reales(app_moderno):
+    a = app_moderno
+    a.deiconify()
+    a.focus_force()
+    a.update()
+    if a.focus_get() is None:
+        pytest.skip("este entorno no da foco a la ventana")
+    for k in KONAMI:
+        a.event_generate("<KeyPress>", keysym=k)
+        a.update()
+    assert a.tema == "retro"
+
+
+@pytest.mark.parametrize("palabra", [["f", "o", "s", "f", "o", "r", "o"],
+                                     ["F", "oacute", "s", "f", "oacute", "r", "o"]])
+def test_la_palabra_fosforo_activa_retro(app_moderno, palabra):
+    a = app_moderno
+    _tipear(a, ["x", "q"] + palabra)  # con teclas de más antes
+    assert a.tema == "retro"
+
+
+def test_una_palabra_incompleta_o_en_un_campo_no_hace_nada(app_moderno):
+    a = app_moderno
+    _tipear(a, list("fosfor"))
+    assert a.tema == "moderno"
+    entrada = tk.Entry(a)
+    for k in list("fosforo"):
+        a._tecla_secreta(types.SimpleNamespace(keysym=k, widget=entrada))
+    assert a.tema == "moderno"
+    entrada.destroy()
+
+
+def test_el_codigo_no_se_activa_mientras_se_trabaja(app_moderno):
+    a = app_moderno
+    a.trabajando = True
+    _tipear(a, KONAMI)
+    assert a.tema == "moderno"
+
+
+def test_en_retro_el_codigo_y_la_palabra_moderno_vuelven(app, pm):
+    assert app.tema == "retro"
+    _tipear(app, KONAMI)
+    assert app.tema == "moderno" and app.transicion is None  # sin animación
+    assert (app.teatro, app.hackeo, app.arranque, app.crt, app.doctor) == (None,) * 5
+    app.cambiar_tema("retro")
+    _tipear(app, list("moderno"))
+    assert app.tema == "moderno"
+    assert json.loads(pm.CONFIG.read_text(encoding="utf-8"))["tema"] == "moderno"
+
+
+def test_en_retro_el_menu_tiene_volver_al_modo_normal(app):
+    etiquetas = [app.menu_mas.entrycget(i, "label").strip()
+                 for i in range(app.menu_mas.index("end") + 1)
+                 if app.menu_mas.type(i) in ("command", "cascade")]
+    assert "Volver al modo normal" in etiquetas
+    app.menu_mas.invoke([i for i in range(app.menu_mas.index("end") + 1)
+                         if app.menu_mas.type(i) == "command"
+                         and "Volver al modo normal" in app.menu_mas.entrycget(i, "label")][0])
+    assert app.tema == "moderno"
+
+
+def test_el_menu_moderno_no_da_pistas(app_moderno):
+    m = app_moderno.menu_mas
+    textos = " ".join(m.entrycget(i, "label").lower() for i in range(m.index("end") + 1)
+                      if m.type(i) in ("command", "cascade"))
+    for pista in ("retro", "fósforo", "fosforo", "konami", "efectos", "secreto", "oculto"):
+        assert pista not in textos
+
+
+def test_el_doctor_celebra_que_lo_encontraron(app_moderno, pm):
+    a = app_moderno
+    a.v_doctor.set(True)
+    _tipear(a, list("fosforo"))
+    assert a.doctor.hallazgo is True
+    assert _esperar(a, lambda: a.transicion is None)
+    a.doctor.saludar()
+    assert _esperar(a, lambda: a.v_sis.get() in pm.GuionDoctor.HALLAZGO, 10)
+    assert a.lbl_pref.cget("text") == "DR.FÓSFORO>"
+
+
+def test_las_frases_nuevas_del_doctor_cumplen_el_formato(pm):
+    assert len(pm.GuionDoctor.HALLAZGO) >= 3
+    assert all(len(f) <= 96 and "{" not in f for f in pm.GuionDoctor.HALLAZGO)
+
+
+# ------------------------------------------------------------------- cambio de tema
+def test_cambiar_de_tema_conserva_archivos_y_opciones(app_moderno, pm, tmp_path):
+    a = app_moderno
+    rutas = _crear_archivos(tmp_path)
+    a.agregar_rutas(rutas)
+    pdf = a.archivos[0]
+    a.rangos[pdf] = "1-2"
+    a.v_fusionar.set(True)
+    a.v_nombre.set("Mi unión")
+    a.v_salida_modo.set("subcarpeta")
+    a.v_blanco.set(False)
+    a.tabla.selection_set(["0", "2"])
+    a.v_status.set("Trabajando…")
+    a._log("OK  uno.docx")
+    antes = list(a.archivos)
+    a._alternar_log()
+    for destino in ("retro", "moderno", "retro"):
+        a.cambiar_tema(destino)
+        a.update()
+        assert a.tema == destino
+        assert a.archivos == antes and a.rangos == {pdf: "1-2"}
+        assert (a.v_fusionar.get(), a.v_nombre.get(), a.v_salida_modo.get(), a.v_blanco.get()) \
+            == (True, "Mi unión", "subcarpeta", False)
+        assert len(a.tabla.get_children()) == 3 and a._marcados_idx() == [0, 2]
+        assert a.fr_fusion.winfo_ismapped()
+        assert a.log_visible and "OK  uno.docx" in a.log.get("1.0", "end")
+        assert "Se guardan en" in a.v_destino.get() and "Mi unión.pdf" in a.v_destino.get()
+        assert str(a.cget("background")).lower() == pm.BG.lower()
+
+
+def test_cambiar_de_tema_cierra_las_ventanas_secundarias(app_moderno):
+    a = app_moderno
+    a.abrir_herramientas()
+    a.abrir_auto()
+    a.update()
+    ventanas = [a._win_herr, a._win_auto]
+    a.cambiar_tema("retro")
+    assert not any(v.winfo_exists() for v in ventanas)
+    assert a._win_herr is None and a._win_auto is None
+    a.abrir_herramientas()  # y se pueden volver a abrir
+    a.update()
+    assert a._win_herr.winfo_exists()
+
+
+def test_la_eleccion_se_guarda_y_se_lee_al_abrir(app_moderno, pm):
+    app_moderno.cambiar_tema("retro")
+    assert json.loads(pm.CONFIG.read_text(encoding="utf-8"))["tema"] == "retro"
+    assert pm.tema_de(pm.cargar_config()) == "retro"
+    app_moderno.cambiar_tema("moderno")
+    assert pm.tema_de(pm.cargar_config()) == "moderno"
+    app_moderno.cambiar_tema("inventado")  # se ignora
+    assert app_moderno.tema == "moderno"
+
+
+def test_cambiar_de_tema_durante_un_trabajo_conserva_el_estado(app_moderno):
+    a = app_moderno
+    a.trabajando = True
+    a.barra.config(maximum=5, value=3)
+    a.cambiar_tema("retro")
+    assert str(a.btn_conv.cget("state")) == "disabled"
+    assert (a.barra.cget("maximum"), a.barra.cget("value")) == (5, 3)
+    a.trabajando = False
+
+
+# ------------------------------------------------- ventanas secundarias en moderno
+def test_ventanas_secundarias_abren_en_moderno(app_moderno, pm, hacer_pdf, tmp_path):
+    from test_escaner import hoja_sintetica
+    a = app_moderno
+    a.abrir_herramientas()
+    a.abrir_auto()
+    a.update()
+    assert a._win_herr.winfo_exists() and a._win_auto.winfo_exists()
+    md = tmp_path / "nota.md"
+    md.write_text("# Título\n\nTexto con `código` y **negrita**.\n\n```\nx = 1\n```\n",
+                  encoding="utf-8")
+    a.abrir_markdown(str(md))
+    a.update()
+    lector = a._win_md
+    assert _esperar(a, lambda: "Título" in lector.caja.get("1.0", "end"))
+    fuentes = lector.f
+    assert fuentes["base"].actual("family") != a.fam_mono or a.fam == a.fam_mono
+    assert fuentes["code"].actual("size") <= fuentes["base"].actual("size")
+    assert fuentes["h1"].actual("size") > fuentes["base"].actual("size")
+    a.abrir_escaner()
+    a.update()
+    esc = a._win_esc
+    esc.agregar_fotos([str(hoja_sintetica(tmp_path / "f.png"))])
+    assert _esperar(a, lambda: len(esc.fotos) == 1)
+    esc.crear_pdf()
+    a.update()
+    assert esc.dialogo.winfo_exists()
+    esc.dialogo.destroy()
+    esc.destroy()
+    pdf = hacer_pdf("doc.pdf", 3)
+    pm.DialogoPaginas(a, pdf)
+    a.update()
+    for w in a.winfo_children():
+        if isinstance(w, tk.Toplevel):
+            w.destroy()
+
+
+def test_las_ventanas_secundarias_no_tienen_corchetes_en_moderno(app_moderno):
+    a = app_moderno
+    a.abrir_herramientas()
+    a.abrir_auto()
+    a.update()
+    for raiz in (a, a._win_herr, a._win_auto):
+        for w in _todos(raiz):
+            if isinstance(w, tk.Widget) and w.winfo_class() == "TButton":
+                texto = str(w.cget("text"))
+                assert not texto.startswith("[") and texto != texto.upper() or len(texto) <= 3, texto
+
+
+def _todos(w):
+    yield w
+    for h in w.winfo_children():
+        yield from _todos(h)
+
+
+def test_el_boton_primario_es_el_unico_con_acento(app_moderno):
+    a = app_moderno
+    acentuados = [w for w in _todos(a) if w.winfo_class() == "TButton"
+                  and str(w.cget("style")) == "Accent.TButton"]
+    assert acentuados == [a.btn_conv]
+    assert a.btn_conv.cget("text") == "Convertir a PDF"
+    textos = [str(w.cget("text")) for w in _todos(a) if w.winfo_class() in ("TButton", "TCheckbutton")]
+    assert textos and not any(t.startswith("[") for t in textos)
+    assert not any(t == t.upper() and len(t) > 3 for t in textos)
+
+
+def test_el_registro_esta_oculto_y_se_muestra_con_ver_detalles(app_moderno):
+    a = app_moderno
+    a.update()
+    assert not a.log_visible and not a.fr_log.winfo_ismapped()
+    assert a.btn_detalles.cget("text") == "Ver detalles"
+    a.btn_detalles.invoke()
+    a.update()
+    assert a.log_visible and a.fr_log.winfo_ismapped()
+    assert a.btn_detalles.cget("text") == "Ocultar detalles"
+
+
+def test_zona_vacia_y_lista_en_moderno(app_moderno, tmp_path):
+    a = app_moderno
+    a.update()
+    assert a.vacio.winfo_ismapped() and not a.fr_lista.winfo_ismapped()
+    a.agregar_rutas(_crear_archivos(tmp_path))
+    a.update()
+    assert a.fr_lista.winfo_ismapped() and not a.vacio.winfo_ismapped()
+    assert a.v_estado.get() == "3 de 3 marcados"
+    a.vaciar()
+    a.update()
+    assert a.vacio.winfo_ismapped()
+
+
+# ----------------------------------------------------------- layout de la ventana principal
+@pytest.mark.parametrize("alto,minimo", [(790, 5), (700, 4)])
+def test_layout_moderno_filas_enteras_y_acciones_visibles(app_moderno, tmp_path, alto, minimo):
+    a = app_moderno
+    a.geometry(f"920x{alto}")
+    a.update()
+    a.agregar_rutas(_crear_archivos(tmp_path, tuple(f"Doc {i}.docx" for i in range(9))))
+    for _ in range(3):
+        a.update()
+        time.sleep(0.05)
+    zona = a.fr_lista.master.master  # el marco de la tarjeta de archivos
+    assert a.fr_acciones.winfo_ismapped()
+    assert a.fr_acciones.winfo_rooty() + a.fr_acciones.winfo_height() <= \
+        zona.winfo_rooty() + zona.winfo_height()
+    filas = int(a.tabla.cget("height"))
+    assert filas >= minimo, filas
+    assert (a.cuerpo_tabla.winfo_height() - a._alto_cabecera) % 32 == 0
+    assert a.cuerpo_tabla.winfo_height() <= a.fr_tabla.winfo_height()
+    fondo = a.winfo_rooty() + a.winfo_height()
+    for w in _todos(a):
+        if isinstance(w, tk.Toplevel) or not w.winfo_ismapped():
+            continue
+        assert w.winfo_rooty() + w.winfo_height() <= fondo, (w, w.winfo_class())
+    # las tarjetas de guardar y unir van lado a lado, iguales, con 16 px entre ellas
+    izq, der = a.btn_abrir.master.master.master.master, a.chk_fusion.master.master
+    assert abs(izq.winfo_width() - der.winfo_width()) <= 1
+    assert izq.winfo_rooty() == der.winfo_rooty()
+    assert der.winfo_rootx() - (izq.winfo_rootx() + izq.winfo_width()) == 16
+
+
+def test_la_barra_de_progreso_solo_se_ve_trabajando(app_moderno):
+    a = app_moderno
+    a.update()
+    assert a.barra.visible is False and not a.barra.find_all()
+    a._iniciar(lambda emit: None, ())
+    a.update()
+    assert a.barra.visible is True and a.barra.find_all()
+    a.cola.put(("fin", "Listo."))
+    assert _esperar(a, lambda: not a.trabajando)
+    assert a.barra.visible is False and not a.barra.find_all()
+
+
+def test_estado_de_trabajo_en_moderno(app_moderno):
+    a = app_moderno
+    a._iniciar(lambda emit: None, ())
+    for ev in (("max", 5), ("prog", 3), ("log", "OK  TP 2 - Señales y sistemas.docx")):
+        a.cola.put(ev)
+    esperado = "Convirtiendo 3 de 5 · TP 2 - Señales y sistemas.docx"
+    assert _esperar(a, lambda: a.v_status.get() == esperado), a.v_status.get()
+    a.cola.put(("fin", "Listo."))
+    assert _esperar(a, lambda: not a.trabajando)
+    assert a.v_status.get().startswith("Listo: 1 PDF en ") and a.v_status.get().endswith(" s")
+    assert str(a.lbl_status.cget("style")) == "Muted.TLabel"
+    a._iniciar(lambda emit: None, ())
+    a.cola.put(("log", "ERROR  x.docx: dañado"))
+    a.cola.put(("fin", "Listo."))
+    assert _esperar(a, lambda: not a.trabajando)
+    assert a.v_status.get() == "Terminó con errores: mirá los detalles"
+    assert str(a.lbl_status.cget("style")) == "Error.TLabel"
+
+
+def test_barras_de_desplazamiento_finas_y_sin_flechas(app_moderno):
+    st = tk.ttk.Style(app_moderno)
+    assert int(st.lookup("Vertical.TScrollbar", "arrowsize")) <= 10
+    assert "arrow" not in str(st.layout("Vertical.TScrollbar")).lower()
+
+
+def test_resaltado_del_lector_en_moderno(app_moderno, pm, tmp_path):
+    a = app_moderno
+    md = tmp_path / "n.md"
+    md.write_text("# Hola\n\nhola mundo hola\n", encoding="utf-8")
+    a.abrir_markdown(str(md))
+    a.update()
+    w = a._win_md
+    assert _esperar(a, lambda: "mundo" in w.caja.get("1.0", "end"))
+    assert w.caja.tag_cget("hallazgo", "background") == pm.PALETAS["claro"]["RESALTE"]
+    assert w.caja.tag_cget("actual", "foreground") == pm.PALETAS["claro"]["ACENTO"]

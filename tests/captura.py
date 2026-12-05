@@ -1,6 +1,8 @@
 """Saca capturas de la interfaz con archivos de ejemplo (para el README y para revisar
 cómo se ve en cada sistema). Uso: python tests/captura.py <carpeta-de-salida>
-En Linux: xvfb-run -a python tests/captura.py docs/capturas"""
+En Linux: xvfb-run -a python tests/captura.py docs/capturas
+Primero saca las del tema moderno (el que se muestra) y después, con la transición de
+encendido, las del tema retro (prefijo retro_)."""
 import importlib.machinery
 import importlib.util
 import os
@@ -32,7 +34,11 @@ for n in ("TP 1 - Introducción.docx", "TP 2 - Señales y sistemas.docx",
     (demo / n).write_bytes(b"x" * 48000)
 
 
+PREF = "moderno_"
+
+
 def foto(w, nombre):
+    nombre = PREF + nombre
     w.update()
     w.update_idletasks()
     x, y, a, h = w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height()
@@ -80,8 +86,103 @@ Más material en la [página de la cátedra](https://ejemplo.org/catedra) y en `
 """
 
 
-app = pm.App()
-app.geometry(os.environ.get("GEO", "920x700+0+0"))
+app = pm.App()  # sin configuración guardada: arranca en el tema por defecto (moderno)
+app.geometry(os.environ.get("GEO", "920x780+0+0"))
+
+
+def cargar_demo():
+    app.agregar_rutas([str(p) for p in demo.iterdir()])
+    app.paginas[demo / "Apunte de cátedra.pdf"] = 12
+    app.rangos[demo / "Apunte de cátedra.pdf"] = "1-4"
+    app.v_salida_modo.set("subcarpeta")
+    app.v_fusionar.set(True)
+    app._alternar_fusion()
+    app.v_nombre.set("Entrega final")
+    app._llenar_lista()
+
+
+def m_vacia():
+    foto(app, "vacia")
+    cargar_demo()
+    app.after(600, m_principal)
+
+
+def m_principal():
+    foto(app, "principal")
+    app.trabajando = True
+    app.btn_conv.config(state="disabled")
+    app.barra.config(maximum=5, value=3)
+    app.barra.mostrar(True)
+    app._hay_max, app._actual = True, "TP 2 - Señales y sistemas.docx"
+    app._estado_moderno()
+    app.after(400, m_trabajando)
+
+
+def m_trabajando():
+    foto(app, "trabajando")
+    app.trabajando = False
+    app.btn_conv.config(state="normal")
+    app.barra.config(maximum=5, value=0)
+    app.barra.mostrar(False)
+    app.v_status.set("")
+    app.abrir_herramientas()
+    app._win_herr.geometry("+0+0")
+    app.after(700, lambda: (foto(app._win_herr, "herramientas"), app._win_herr.destroy(),
+                            app.after(100, m_auto)))
+
+
+def m_auto():
+    app.reglas = [{"carpeta": str(demo), "accion": "comprimir", "n": 1, "nivel": "media",
+                   "blanco": True, "convertir": True, "pie": ""}]
+    app.abrir_auto()
+    app._win_auto.geometry("+0+0")
+    app.after(700, lambda: (foto(app._win_auto, "auto"), app._win_auto.destroy(),
+                            app.after(100, m_paginas)))
+
+
+def m_paginas():
+    """Eliminar páginas: miniaturas de un PDF de ejemplo."""
+    import pymupdf
+    doc = pymupdf.open()
+    for i in range(8):
+        doc.new_page(width=595, height=842).insert_text((72, 120), f"Página {i + 1}", fontsize=28)
+    ruta = tmp / "Apunte de ejemplo.pdf"
+    doc.save(str(ruta))
+    dlg = pm.DialogoPaginas(app, ruta)
+    dlg.geometry("+0+0")
+    dlg.after(1500, lambda: dlg._marcar(lambda n: n in (2, 5)))
+    app.after(2500, lambda: (foto(dlg, "paginas"), dlg.destroy(),
+                             app.after(100, lambda: escanear(m_markdown))))
+
+
+def m_markdown():
+    markdown(m_oscuro)
+
+
+def m_oscuro():
+    app._win_md.destroy()
+    app.cfg["apariencia"] = "oscuro"
+    app.cambiar_tema("moderno")
+    app.geometry(os.environ.get("GEO", "920x780+0+0"))
+    app.after(700, lambda: (foto(app, "oscuro_principal"), app.after(100, m_retro)))
+
+
+def m_retro():
+    """Entrada al modo retro: una captura a mitad del encendido y después el arranque de siempre."""
+    global PREF
+    PREF = "retro_"
+    app.geometry(os.environ.get("GEO", "920x700+0+0"))
+    app.cfg["apariencia"] = "auto"
+    app.update()
+    app.cambiar_tema("retro", transicion=True)
+    t = app.transicion
+    t.vivo = False  # se congela a mitad de camino para la captura
+    t.dibujar(0.5)
+    app.update()
+    foto(app, "transicion")
+    t.vivo = True
+    t.terminar()
+    app.after(700, arranque)
 
 
 def arranque():
@@ -98,14 +199,7 @@ def pin():
 
 def vacia():
     foto(app, "vacia")
-    app.agregar_rutas([str(p) for p in demo.iterdir()])
-    app.paginas[demo / "Apunte de cátedra.pdf"] = 12
-    app.rangos[demo / "Apunte de cátedra.pdf"] = "1-4"
-    app.v_salida_modo.set("subcarpeta")
-    app.v_fusionar.set(True)
-    app._alternar_fusion()
-    app.v_nombre.set("Entrega final")
-    app._llenar_lista()
+    cargar_demo()
     app.after(800, principal)
 
 
@@ -165,10 +259,11 @@ def trabajando():
     app.trabajando = False
     app.abrir_herramientas()
     app._win_herr.geometry("+0+0")
-    app.after(800, lambda: (foto(app._win_herr, "herramientas"), app.after(100, escanear)))
+    app.after(800, lambda: (foto(app._win_herr, "herramientas"),
+                            app.after(100, lambda: escanear(lambda: markdown(app.destroy)))))
 
 
-def escanear():
+def escanear(siguiente):
     """Ventana del escáner con dos fotos sintéticas difíciles (una con sombra fuerte arriba y
     otra girada), y después el diálogo de opciones del PDF."""
     sys.path.insert(0, str(RAIZ / "tests"))
@@ -195,11 +290,11 @@ def escanear():
         foto(esc.dialogo, "escaner_opciones")
         esc.dialogo.destroy()
         esc.destroy()
-        app.after(100, markdown)
+        app.after(100, siguiente)
     app.after(200, listo)
 
 
-def markdown():
+def markdown(siguiente):
     """Lector de Markdown con apuntes de una materia ficticia."""
     f = tmp / "Apuntes de Análisis Matemático.md"
     f.write_text(MD_EJEMPLO, encoding="utf-8")
@@ -209,9 +304,9 @@ def markdown():
     w.v_buscar.set("límite")
     w.buscar()
     w.caja.yview_moveto(0)
-    app.after(600, lambda: (foto(w, "markdown"), app.destroy()))
+    app.after(600, lambda: (foto(w, "markdown"), siguiente()))
 
 
-app.after(700, arranque)
+app.after(700, m_vacia)
 app.mainloop()
 print("fuentes:", app.fam_titulo, "/", app.fam)

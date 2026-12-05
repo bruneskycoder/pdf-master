@@ -2,6 +2,24 @@
 
 Formato: versión, qué cambia para quien lo usa y, aparte, lo técnico.
 
+## 6.0 — 2026-12-05
+
+**Para quien lo usa**
+
+- **Interfaz nueva, limpia y moderna, por defecto.** Fondo claro u oscuro según Windows (se puede forzar en `Más » Apariencia`), tipografía del sistema (Segoe UI), una zona de archivos con borde discontinuo donde arrastrar o elegir (con la lista limpia cuando ya hay archivos), tarjetas «Dónde guardar» y «Unir en un solo PDF», un único botón principal «Convertir a PDF» y una barra de progreso fina. Sin corchetes, sin mayúsculas sostenidas, sin animaciones. El registro queda oculto hasta tocar «Ver detalles».
+- Las ventanas de Herramientas, Carpetas automáticas, Escáner, Lector de Markdown, Opciones del PDF y Eliminar páginas siguen el mismo lenguaje visual. El lector de Markdown usa letra proporcional (cuerpo en 11) y deja la monoespaciada solo para el código.
+- **Todo lo anterior (terminal de fósforo verde, sátira, Dr. Fósforo, modo intrusión) se conserva intacto, pero escondido.** No hay ninguna pista en la interfaz. La elección del tema se guarda.
+- Contraste de texto de 4,5:1 o más en todos los pares de colores, claro y oscuro (medido en las pruebas).
+
+**Técnico**
+
+- Temas: `cargar_tema(cfg)` vuelca la paleta (`PALETAS`: `retro`, `claro`, `oscuro`) en las variables globales antes de armar la interfaz; claves de configuración `tema` (`moderno` por defecto o `retro`) y `apariencia` (`auto`, `claro`, `oscuro`). `windows_usa_tema_oscuro()` lee `AppsUseLightTheme` con `winreg` (biblioteca estándar; fuera de Windows, claro). La barra de título de Windows es oscura solo con la apariencia oscura.
+- `App.cambiar_tema(nombre)` cancela las tareas programadas, destruye el contenido y las ventanas secundarias, reconstruye con `_construir()` y conserva archivos, rangos, opciones, registro y estado del trabajo. En moderno no se crean `Guion`, `DrFosforo`, `Arranque`, `Teatro`, `Hackeo` ni `PantallaCRT`, ni se programa nada de la sátira (`efectos` queda en «apagados» sin tocar la preferencia guardada), y convertir llama directo a `_iniciar`.
+- Tema moderno: tema ttk propio hijo de `clam` (no contamina al retro), casillas y opciones dibujadas con imágenes suavizadas (`_pixel_indicador`), `BarraFina` (4 px), `ZonaSoltar` (borde discontinuo en canvas), `tx()` para sacar corchetes y mayúsculas de los textos compartidos con el retro.
+- Modo escondido: el código Konami o tipear «fosforo» (fuera de los campos de texto) activan el retro con una transición de encendido de CRT (`TransicionCRT`, ~600 ms medidos con el reloj); en retro, el mismo código, «moderno» o `Más » Volver al modo normal` vuelven sin animación. El Dr. Fósforo tiene tres frases nuevas (`HALLAZGO`).
+- Pruebas: fixture `app_moderno` y `tests/test_tema.py` (tema por defecto, ausencia de lo satírico, contraste WCAG, apariencia con `winreg` simulado, código escondido, cambio de tema, ventanas secundarias). El fixture `app` pasa a crear la ventana en retro. `tests/captura.py` saca las capturas modernas y, tras la transición, las retro (ahora con prefijo `retro_`, más `retro_transicion.png`).
+- Colores de éxito y advertencia del claro oscurecidos (`#1B7F45` y `#A85400`) para llegar a 4,5:1 sobre el fondo.
+
 ## 5.7 — 2026-11-27
 
 **Para quien lo usa**
