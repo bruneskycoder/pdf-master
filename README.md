@@ -91,7 +91,7 @@ No programo profesionalmente: construyo con [Claude Code](https://claude.com/cla
 
 ## Qué no se verificó
 
-- **El aspecto en tu PC.** Las capturas de este README son de Linux. En Windows, la integración continua corre las pruebas de interfaz y saca capturas (Python 3.12 y 3.14), pero no se miró a ojo la apariencia oscura ni la barra de título oscura de Windows 10/11, y la lectura del registro para elegir claro u oscuro se probó con un registro simulado, no con un Windows real cambiando de modo. La nitidez con escala de pantalla del 125 o 150 % se probó forzando la escala en Linux; la declaración de «consciente de DPI» de Windows no se probó en un Windows real.
+- **El aspecto en tu PC.** Las capturas del tema moderno de este README las saca la integración continua en Windows (pantalla de 1024x768, escala 100 %); las del tema retro son de Linux. No se miró a ojo la apariencia oscura ni la barra de título oscura de Windows 10/11, y la lectura del registro para elegir claro u oscuro se probó con un registro simulado, no con un Windows real cambiando de modo. La nitidez con escala de pantalla del 125 o 150 % se probó forzando la escala en Linux; la declaración de «consciente de DPI» de Windows no se probó en un Windows real.
 - **Arrastrar y soltar**, y que **PDFsam** reciba los archivos que le manda el programa.
 - **La instalación de LibreOffice** en una PC limpia con permisos de administrador.
 - **El escáner** se probó con fotos sintéticas (hoja torcida, con sombra, en perspectiva, con sellos, sobre fondo oscuro o con ruido), no con fotos reales de cámara: la detección automática puede fallar con fondos claros o cargados, y para eso están las esquinas arrastrables y «Toda la hoja». Las fotos HEIC de iPhone no se leen: hay que exportarlas como JPG.
