@@ -42,6 +42,12 @@ def foto(w, nombre):
     w.update()
     w.update_idletasks()
     x, y, a, h = w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height()
+    # solo el área cliente de la ventana, y nada que caiga fuera del área de trabajo (la
+    # pantalla sin la barra de tareas): si no entra, se frena en vez de sacar una captura sucia
+    ax, ay, aa, ah = pm.area_trabajo(w)
+    if x < ax or y < ay or x + a > ax + aa or y + h > ay + ah:
+        raise SystemExit(f"La ventana «{nombre}» ({x},{y},{a}x{h}) se sale del área de trabajo "
+                         f"({ax},{ay},{aa}x{ah}): la captura incluiría la barra de tareas.")
     extra = {"xdisplay": os.environ["DISPLAY"]} if os.environ.get("DISPLAY") else {}
     ImageGrab.grab(bbox=(x, y, x + a, y + h), all_screens=sys.platform == "win32", **extra
                    ).save(SALIDA / f"{nombre}.png")
@@ -303,7 +309,7 @@ def markdown(siguiente):
     f.write_text(MD_EJEMPLO, encoding="utf-8")
     app.abrir_markdown(str(f))
     w = app._win_md
-    w.geometry("980x740+0+0")
+    w.geometry("+0+0")  # el tamaño lo decide geo_ventana (no se pasa del área de trabajo)
     w.v_buscar.set("límite")
     w.buscar()
     w.caja.yview_moveto(0)

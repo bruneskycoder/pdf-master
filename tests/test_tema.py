@@ -710,3 +710,117 @@ def test_la_pagina_se_desplaza_cuando_no_entra_y_la_rueda_respeta_la_tabla(app_m
         time.sleep(0.05)
     if a.medio.winfo_reqheight() <= a.lienzo.winfo_height():
         assert not a._barra_visible and not a.barra_pagina.winfo_ismapped()
+
+
+# ------------------------------------------------- tabla sin hueco y área de trabajo
+@pytest.mark.parametrize("app_moderno", [1.0, 1.25, 1.5], indirect=True)
+def test_las_acciones_quedan_pegadas_debajo_de_la_ultima_fila(app_moderno, pm, tmp_path):
+    a = app_moderno
+    _con_archivos(a, tmp_path)
+    fin_tabla = a.cuerpo_tabla.winfo_rooty() + a.cuerpo_tabla.winfo_height()
+    hueco = a.fr_acciones.winfo_rooty() - fin_tabla
+    assert 0 <= hueco <= pm.px(4), hueco
+    assert a.fr_acciones.winfo_height() >= pm.px(24), a.fr_acciones.winfo_height()
+    assert all(b.winfo_height() > 1 for b in a.fr_acciones.winfo_children())
+    zona = a.fr_lista.master.master
+    assert a.fr_acciones.winfo_rooty() + a.fr_acciones.winfo_height() <= \
+        zona.winfo_rooty() + zona.winfo_height()
+
+
+@pytest.mark.parametrize("app_moderno", [1.0, 1.5], indirect=True)
+def test_ninguna_ventana_secundaria_se_sale_del_area_de_trabajo(app_moderno, pm, hacer_pdf,
+                                                                 tmp_path, monkeypatch):
+    from test_escaner import hoja_sintetica
+    a = app_moderno
+    area = (0, 0, 900, 560)
+    monkeypatch.setattr(pm, "area_trabajo", lambda w: area)
+    ancho_max, alto_max = area[2] - pm.px(20), area[3] - pm.px(pm.MARCO_VENTANA)
+    md = tmp_path / "nota.md"
+    md.write_text("# Título\n\nTexto.\n", encoding="utf-8")
+    a.abrir_herramientas()
+    a.abrir_auto()
+    a.abrir_markdown(str(md))
+    a.abrir_escaner()
+    a._win_esc.agregar_fotos([str(hoja_sintetica(tmp_path / "f.png"))])
+    pm.DialogoPaginas(a, hacer_pdf("doc.pdf", 3))
+    a.update()
+    ventanas = [w for w in a.winfo_children() if isinstance(w, tk.Toplevel)]
+    assert len(ventanas) >= 5
+    for w in ventanas:
+        w.update()
+        assert w.winfo_width() <= ancho_max, (w.title(), w.winfo_width())
+        assert w.winfo_height() <= alto_max, (w.title(), w.winfo_height())
+        # rectángulo EXTERIOR completo (con la decoración real medida) dentro del área
+        arriba = w.winfo_rooty() - w.winfo_y()
+        lado = w.winfo_rootx() - w.winfo_x()
+        assert w.winfo_x() >= area[0] and w.winfo_y() >= area[1], w.title()
+        assert w.winfo_y() + w.winfo_height() + arriba + lado <= area[1] + area[3], w.title()
+        assert w.winfo_x() + w.winfo_width() + 2 * lado <= area[0] + area[2], w.title()
+    for w in ventanas:
+        w.destroy()
+
+
+def test_geo_ventana_respeta_el_area_de_trabajo(app_moderno, pm, monkeypatch):
+    a = app_moderno
+    monkeypatch.setattr(pm, "area_trabajo", lambda w: (0, 0, 1024, 720))
+    w = tk.Toplevel(a)
+    pm.geo_ventana(w, 1110, 900)
+    w.update()
+    assert w.winfo_width() == 1024 - pm.px(20)
+    assert w.winfo_height() == 720 - pm.px(pm.MARCO_VENTANA)
+    w.destroy()
+
+
+def test_el_area_de_trabajo_no_rompe_fuera_de_windows(app_moderno, pm, monkeypatch):
+    a = app_moderno
+    monkeypatch.setattr(pm, "ES_WINDOWS", False)
+    assert pm.area_trabajo(a) == (0, 0, a.winfo_screenwidth(), a.winfo_screenheight())
+    # "Windows" con un ctypes falso sin windll: respaldo con la pantalla menos la barra de tareas
+    monkeypatch.setattr(pm, "ES_WINDOWS", True)
+    monkeypatch.setitem(sys.modules, "ctypes", types.ModuleType("ctypes"))
+    x, y, ancho, alto = pm.area_trabajo(a)
+    assert (x, y, ancho) == (0, 0, a.winfo_screenwidth())
+    assert alto == a.winfo_screenheight() - pm.px(48)
+    monkeypatch.setitem(sys.modules, "ctypes", None)  # ni ctypes
+    assert pm.area_trabajo(a)[3] == a.winfo_screenheight() - pm.px(48)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="usa la API real de Windows")
+def test_el_area_de_trabajo_real_en_windows(app_moderno, pm):
+    a = app_moderno
+    x, y, ancho, alto = pm.area_trabajo(a)
+    assert 200 < alto <= a.winfo_screenheight()
+    assert 200 < ancho <= a.winfo_screenwidth()
+
+
+def test_encajar_en_area_achica_y_mueve_la_ventana(app_moderno, pm, monkeypatch):
+    a = app_moderno
+    monkeypatch.setattr(pm, "area_trabajo", lambda w: (0, 0, 800, 500))
+    w = tk.Toplevel(a)
+    w.geometry("900x700+300+300")
+    w.update()
+    pm.encajar_en_area(w)
+    w.update()
+    arriba = w.winfo_rooty() - w.winfo_y()
+    lado = w.winfo_rootx() - w.winfo_x()
+    assert w.winfo_x() >= 0 and w.winfo_y() >= 0
+    assert w.winfo_x() + w.winfo_width() + 2 * lado <= 800
+    assert w.winfo_y() + w.winfo_height() + arriba + lado <= 500
+    w.destroy()
+
+
+def test_encajar_corre_cuando_la_ventana_se_mapea(app_moderno, pm, monkeypatch):
+    a = app_moderno
+    llamadas = []
+    monkeypatch.setattr(pm, "encajar_en_area", lambda w: llamadas.append(w))
+    w = tk.Toplevel(a)
+    w.withdraw()  # todavía no está mapeada, como en Windows al crearla
+    pm.geo_ventana(w, 400, 300)
+    w.update()
+    assert not w.winfo_ismapped() and w not in llamadas
+    w.deiconify()
+    w.update()
+    time.sleep(0.2)
+    w.update()
+    assert w.winfo_ismapped() and w in llamadas
+    w.destroy()
