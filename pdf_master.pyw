@@ -2625,7 +2625,7 @@ class Escaner(tk.Toplevel):
         self.app = app
         self.title("Escanear fotos a PDF")
         geo_ventana(self, 1110, 740)
-        self.minsize(min(px(1000), self.winfo_screenwidth() - px(20)), min(px(680), self.winfo_screenheight() - px(70)))
+        self.minsize(min(px(1000), ancho_maximo(self)), min(px(680), alto_maximo(self)))
         self.configure(background=BG)
         barra_oscura(self)
         self.tmp = Path(tempfile.mkdtemp(prefix="escaner_"))
@@ -3112,7 +3112,7 @@ class LectorMD(tk.Toplevel):
         self.app = app
         self.title("Lector de Markdown")
         geo_ventana(self, 980, 740)
-        self.minsize(min(px(640), self.winfo_screenwidth() - px(20)), min(px(460), self.winfo_screenheight() - px(70)))
+        self.minsize(min(px(640), ancho_maximo(self)), min(px(460), alto_maximo(self)))
         self.configure(background=BG)
         barra_oscura(self)
         self.ruta = None
@@ -3618,10 +3618,47 @@ def px(n):
     return round(n * ESCALA[0]) if n else 0
 
 
+def area_trabajo(ventana):
+    """(x, y, ancho, alto) en píxeles del área de trabajo: la pantalla sin la barra de tareas.
+    Windows la pide al sistema; si no puede (o fuera de Windows) usa el tamaño de la pantalla,
+    descontando una barra de tareas típica (48 px de diseño) solo en Windows."""
+    ancho, alto = ventana.winfo_screenwidth(), ventana.winfo_screenheight()
+    if not ES_WINDOWS:
+        return 0, 0, ancho, alto
+    try:
+        import ctypes
+        from ctypes import wintypes
+        r = wintypes.RECT()
+        # SPI_GETWORKAREA = 0x0030
+        if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):
+            if r.right - r.left >= px(200) and r.bottom - r.top >= px(200):
+                return r.left, r.top, r.right - r.left, r.bottom - r.top
+    except Exception:
+        pass
+    return 0, 0, ancho, max(alto - px(48), px(200))
+
+
+# Lo que la barra de título y los bordes agregan por fuera del tamaño de la ventana (geometry).
+MARCO_VENTANA = 40
+
+
+def alto_maximo(ventana):
+    """Alto (de contenido) más grande que puede tener una ventana sin salirse del área de trabajo."""
+    return area_trabajo(ventana)[3] - px(MARCO_VENTANA)
+
+
+def ancho_maximo(ventana):
+    return area_trabajo(ventana)[2] - px(20)
+
+
 def geo_ventana(ventana, ancho, alto, pos=""):
-    """Tamaño de una ventana en píxeles de diseño, sin pasarse de la pantalla."""
-    a = min(px(ancho), ventana.winfo_screenwidth() - px(20))
-    h = min(px(alto), ventana.winfo_screenheight() - px(70))
+    """Tamaño de una ventana en píxeles de diseño, sin pasarse del área de trabajo (la pantalla
+    sin la barra de tareas). Sin posición indicada, la deja centrada dentro de esa área."""
+    x0, y0, aw, ah = area_trabajo(ventana)
+    a = min(px(ancho), aw - px(20))
+    h = min(px(alto), ah - px(MARCO_VENTANA))
+    if not pos:
+        pos = f"+{x0 + max((aw - a) // 2, 0)}+{y0 + max((ah - h - px(MARCO_VENTANA) // 2) // 2, 0)}"
     ventana.geometry(f"{a}x{h}{pos}")
 
 
@@ -5752,10 +5789,12 @@ class App(_BaseTk):
         Unir cerrado), sin pasarse de la pantalla; el mínimo garantiza 3 filas y las acciones."""
         ancho = min(px(920), self.winfo_screenwidth())
         if self.tema == "retro":
-            alto = max(620, min(760, self.winfo_screenheight() - 90))
+            alto = max(620, min(760, alto_maximo(self)))
         else:
-            alto = min(self._alto_para(6), self.winfo_screenheight() - px(80))
-        self.geometry(f"{ancho}x{alto}")
+            alto = min(self._alto_para(6), alto_maximo(self))
+        x0, y0, aw, _ = area_trabajo(self)
+        # arriba y centrada en el área de trabajo: si después crece, no se mete bajo la barra
+        self.geometry(f"{ancho}x{alto}+{x0 + max((aw - ancho) // 2, 0)}+{y0 + px(4)}")
         self._poner_minimos()
 
     def _poner_minimos(self):
@@ -5763,8 +5802,7 @@ class App(_BaseTk):
             self.minsize(860, 620)
         else:
             self.minsize(min(px(860), self.winfo_screenwidth()),
-                         min(self._alto_para(self._filas_minimas()),
-                             self.winfo_screenheight() - px(80)))
+                         min(self._alto_para(self._filas_minimas()), alto_maximo(self)))
 
     def _medidas_tabla(self):
         """(alto de fila, alto de la cabecera) de la tabla del tema moderno. La fila sale de la
@@ -5775,6 +5813,10 @@ class App(_BaseTk):
             self._alto_fila = max(px(32), linea + px(12))
             ttk.Style(self).configure("Treeview", rowheight=self._alto_fila)
             self.tabla.configure(height=1)
+            self.update_idletasks()
+            # el marco de la tabla pide lo que ocupan las acciones (así la tarjeta no las corta)
+            self._alto_acciones = self.fr_acciones.winfo_reqheight()
+            self.fr_tabla.configure(height=self._alto_acciones + self._sep_acciones)
             self.update_idletasks()
             self._alto_cabecera = max(self.tabla.winfo_reqheight() - self._alto_fila, px(20))
         return self._alto_fila, self._alto_cabecera
@@ -6522,17 +6564,19 @@ class App(_BaseTk):
         ttk.Button(top, text="Agregar archivos", style="CardLink.TButton",
                    command=self.elegir_archivos).pack(side="right", padx=(0, px(14)))
         tk.Frame(self.fr_lista, background=LINEA, height=1).pack(fill="x", pady=(px(10), 0))
-        # acciones de la lista: se empaquetan antes que la tabla, así nunca quedan cortadas
-        self.fr_acciones = fb = ttk.Frame(self.fr_lista, style="Card.TFrame")
-        fb.pack(side="bottom", fill="x", pady=(px(4), 0))
+        # la tabla va en un marco de alto exacto: siempre filas enteras, nunca una partida.
+        # Las acciones van dentro del mismo marco, pegadas debajo de la última fila visible:
+        # el sobrante del alto queda al final de la tarjeta, no como un hueco en el medio.
+        self.fr_tabla = tk.Frame(self.fr_lista, background=PANEL)
+        self.fr_tabla.pack(fill="both", expand=True)
+        self.fr_acciones = fb = ttk.Frame(self.fr_tabla, style="Card.TFrame")
         for texto, cmd in (("Vaciar", self.vaciar), ("Quitar", self.quitar),
                            ("Bajar", lambda: self.mover(1)), ("Subir", lambda: self.mover(-1)),
                            ("Ordenar", self.ordenar), ("Marcar todos", self.marcar_todos)):
             ttk.Button(fb, text=texto, style="CardQuiet.TButton", command=cmd
                        ).pack(side="right", padx=(px(8), 0))
-        # la tabla va en un marco de alto exacto: siempre filas enteras, nunca una partida
-        self.fr_tabla = tk.Frame(self.fr_lista, background=PANEL)
-        self.fr_tabla.pack(fill="both", expand=True)
+        self._sep_acciones = px(4)
+        self._alto_acciones = px(30)  # provisorio: se mide al primer uso (_medidas_tabla)
         cuerpo = tk.Frame(self.fr_tabla, background=PANEL)
         self.cuerpo_tabla = cuerpo
         cols = ("nombre", "tipo", "pags", "tam", "rango")
@@ -6796,7 +6840,7 @@ class App(_BaseTk):
         delta = self._alto_pedido() - antes
         if not delta or self.state() != "normal":
             return
-        tope = self.winfo_screenheight() - px(80)
+        tope = alto_maximo(self)
         minimo = min(self.minsize()[1], tope)
         if abierto:
             self._alto_previo = self.winfo_height()
@@ -6884,7 +6928,7 @@ class App(_BaseTk):
             pedido = self._alto_pedido() if self.tema == "moderno" else self.winfo_reqheight()
             falta = pedido - self.winfo_height()
             if falta > 0 and self.state() == "normal":
-                alto = min(self.winfo_height() + falta, self.winfo_screenheight() - 90)
+                alto = min(self.winfo_height() + falta, alto_maximo(self))
                 self.geometry(f"{self.winfo_width()}x{alto}")
         except tk.TclError:
             pass
@@ -7030,9 +7074,12 @@ class App(_BaseTk):
         if alto < px(40) or self.tema != "moderno":
             return
         fila, cab = self._medidas_tabla()
-        n = max((alto - cab) // fila, 1)
+        libre = alto - self._alto_acciones - self._sep_acciones
+        n = max((libre - cab) // fila, 1)
         self.tabla.configure(height=n)
         self.cuerpo_tabla.place(x=0, y=0, relwidth=1, height=cab + n * fila)
+        self.fr_acciones.place(x=0, y=cab + n * fila + self._sep_acciones, relwidth=1,
+                               height=self._alto_acciones)
 
     def _mostrar_vacio(self, vacio):
         self._pagina_pendiente()
