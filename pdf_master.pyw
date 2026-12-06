@@ -3642,9 +3642,43 @@ def area_trabajo(ventana):
 MARCO_VENTANA = 40
 
 
+_DECORACION = [0]  # alto real (título + bordes) medido en la primera ventana mostrada
+
+
 def alto_maximo(ventana):
-    """Alto (de contenido) más grande que puede tener una ventana sin salirse del área de trabajo."""
-    return area_trabajo(ventana)[3] - px(MARCO_VENTANA)
+    """Alto (de contenido) más grande que puede tener una ventana sin salirse del área de trabajo.
+    Usa la decoración real si ya se midió (encajar_en_area); si no, la estimación."""
+    return area_trabajo(ventana)[3] - max(px(MARCO_VENTANA), _DECORACION[0])
+
+
+def encajar_en_area(ventana):
+    """Mide la decoración real de la ventana ya mapeada (barra de título y bordes: la diferencia
+    entre su origen exterior y el del área cliente) y, si el rectángulo EXTERIOR no entra en el
+    área de trabajo, la achica y/o la mueve para que entre. Sin gestor de ventanas la decoración
+    es 0 y no hace nada."""
+    try:
+        if not ventana.winfo_exists():
+            return
+        ventana.update_idletasks()
+        arriba = max(ventana.winfo_rooty() - ventana.winfo_y(), 0)
+        lado = max(ventana.winfo_rootx() - ventana.winfo_x(), 0)
+        _DECORACION[0] = max(_DECORACION[0], arriba + lado)
+        x0, y0, aw, ah = area_trabajo(ventana)
+        a, h = ventana.winfo_width(), ventana.winfo_height()
+        fa, fh = a + 2 * lado, h + arriba + lado
+        na, nh = a - max(fa - aw, 0), h - max(fh - ah, 0)
+        fx, fy = ventana.winfo_x(), ventana.winfo_y()
+        nx = min(max(fx, x0), max(x0 + aw - (na + 2 * lado), x0))
+        ny = min(max(fy, y0), max(y0 + ah - (nh + arriba + lado), y0))
+        if (na, nh, nx, ny) != (a, h, fx, fy):
+            try:
+                mw, mh = ventana.minsize()
+                ventana.minsize(min(mw, na), min(mh, nh))
+            except tk.TclError:
+                pass
+            ventana.geometry(f"{na}x{nh}+{nx}+{ny}")
+    except tk.TclError:
+        pass
 
 
 def ancho_maximo(ventana):
@@ -3660,6 +3694,7 @@ def geo_ventana(ventana, ancho, alto, pos=""):
     if not pos:
         pos = f"+{x0 + max((aw - a) // 2, 0)}+{y0 + max((ah - h - px(MARCO_VENTANA) // 2) // 2, 0)}"
     ventana.geometry(f"{a}x{h}{pos}")
+    ventana.after_idle(lambda: encajar_en_area(ventana))
 
 
 def declarar_dpi():
@@ -5796,6 +5831,7 @@ class App(_BaseTk):
         # arriba y centrada en el área de trabajo: si después crece, no se mete bajo la barra
         self.geometry(f"{ancho}x{alto}+{x0 + max((aw - ancho) // 2, 0)}+{y0 + px(4)}")
         self._poner_minimos()
+        self.after_idle(lambda: encajar_en_area(self))
 
     def _poner_minimos(self):
         if self.tema == "retro":
