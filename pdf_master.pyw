@@ -3651,6 +3651,30 @@ def alto_maximo(ventana):
     return area_trabajo(ventana)[3] - max(px(MARCO_VENTANA), _DECORACION[0])
 
 
+def encajar_al_mostrar(ventana):
+    """Corre encajar_en_area cuando la ventana está realmente mapeada (en Windows el marco con su
+    barra de título recién existe entonces): ya, si lo está; si no, en el primer <Map> propio."""
+    def correr():
+        try:
+            if ventana.winfo_exists():
+                encajar_en_area(ventana)
+        except tk.TclError:
+            pass
+
+    def al_mapear(e):
+        if e.widget is not ventana:  # <Map> también llega por los hijos
+            return
+        ventana.unbind("<Map>", ident)
+        ventana.after_idle(correr)
+        ventana.after(150, correr)  # el marco puede terminar de acomodarse un instante después
+
+    if ventana.winfo_ismapped():
+        ventana.after_idle(correr)
+        ventana.after(150, correr)
+    else:
+        ident = ventana.bind("<Map>", al_mapear, add="+")
+
+
 def encajar_en_area(ventana):
     """Mide la decoración real de la ventana ya mapeada (barra de título y bordes: la diferencia
     entre su origen exterior y el del área cliente) y, si el rectángulo EXTERIOR no entra en el
@@ -3694,7 +3718,7 @@ def geo_ventana(ventana, ancho, alto, pos=""):
     if not pos:
         pos = f"+{x0 + max((aw - a) // 2, 0)}+{y0 + max((ah - h - px(MARCO_VENTANA) // 2) // 2, 0)}"
     ventana.geometry(f"{a}x{h}{pos}")
-    ventana.after_idle(lambda: encajar_en_area(ventana))
+    encajar_al_mostrar(ventana)
 
 
 def declarar_dpi():
@@ -5831,7 +5855,7 @@ class App(_BaseTk):
         # arriba y centrada en el área de trabajo: si después crece, no se mete bajo la barra
         self.geometry(f"{ancho}x{alto}+{x0 + max((aw - ancho) // 2, 0)}+{y0 + px(4)}")
         self._poner_minimos()
-        self.after_idle(lambda: encajar_en_area(self))
+        encajar_al_mostrar(self)
 
     def _poner_minimos(self):
         if self.tema == "retro":

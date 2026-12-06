@@ -807,3 +807,20 @@ def test_encajar_en_area_achica_y_mueve_la_ventana(app_moderno, pm, monkeypatch)
     assert w.winfo_x() + w.winfo_width() + 2 * lado <= 800
     assert w.winfo_y() + w.winfo_height() + arriba + lado <= 500
     w.destroy()
+
+
+def test_encajar_corre_cuando_la_ventana_se_mapea(app_moderno, pm, monkeypatch):
+    a = app_moderno
+    llamadas = []
+    monkeypatch.setattr(pm, "encajar_en_area", lambda w: llamadas.append(w))
+    w = tk.Toplevel(a)
+    w.withdraw()  # todavía no está mapeada, como en Windows al crearla
+    pm.geo_ventana(w, 400, 300)
+    w.update()
+    assert not w.winfo_ismapped() and w not in llamadas
+    w.deiconify()
+    w.update()
+    time.sleep(0.2)
+    w.update()
+    assert w.winfo_ismapped() and w in llamadas
+    w.destroy()
