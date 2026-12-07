@@ -54,6 +54,6 @@ jobs:
       - name: Ícono
         run: python herramientas/icono.py
       - name: Armar PDFMaster.exe
-        run: python -m pyinstaller --noconfirm pdf_master.spec
+        run: python -m PyInstaller --noconfirm pdf_master.spec
       - name: Prueba de humo del ejecutable
         run: python tests/humo_exe.py dist/PDFMaster.exe
