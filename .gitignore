@@ -12,3 +12,5 @@ pdf_master_error.log
 .DS_Store
 Thumbs.db
 .claude/worktrees/
+LICENCIAS-TERCEROS.txt
+notas-release.md

@@ -37,6 +37,24 @@ def correr_motor(argv):
     if len(argv) < 3 or argv[1] != "--motor":
         return False
     import runpy
+    import tempfile
+    from pathlib import Path  # esta función corre antes de los imports del resto del archivo
+    # Seguridad: solo corre «motor_pdf.py» dentro de la carpeta temporal del sistema (donde lo
+    # deja pdf_op). Cualquier otra ruta se rechaza, para que --motor no sirva de atajo para
+    # ejecutar archivos ajenos.
+    try:
+        ruta_motor = Path(argv[2]).resolve()
+        temporal = Path(tempfile.gettempdir()).resolve()
+        permitido = ruta_motor.name == "motor_pdf.py" and temporal in ruta_motor.parents
+    except (OSError, ValueError, RuntimeError):
+        permitido = False
+    if not permitido:
+        try:
+            print("PDF Master: --motor solo ejecuta motor_pdf.py dentro de la carpeta temporal "
+                  "del sistema.", file=sys.stderr if sys.stderr else sys.__stderr__)
+        except (OSError, ValueError, AttributeError):
+            pass  # sin consola ni stderr no hay a dónde avisar; igual se sale con código 2
+        sys.exit(2)
     # Sin consola (--windowed) puede no haber salida estándar: se usa el archivo que pida
     # pdf_op en PDFMASTER_SALIDA, y si tampoco hay, la basura (el motor imprime y no debe fallar).
     if sys.stdout is None:
@@ -48,14 +66,14 @@ def correr_motor(argv):
             sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
-    sys.argv = [argv[2]] + list(argv[3:])
+    sys.argv = [str(ruta_motor)] + list(argv[3:])
     try:
-        runpy.run_path(argv[2], run_name="__main__")
+        runpy.run_path(str(ruta_motor), run_name="__main__")
     finally:
         try:
             sys.stdout.flush()
-        except Exception:
-            pass
+        except (OSError, ValueError, AttributeError):
+            pass  # la salida ya estaba cerrada: no hay nada que vaciar
     return True
 
 
@@ -135,11 +153,24 @@ def cargar_config():
         return {}
 
 
+LOG_ERRORES = Path.home() / "pdf_master_error.log"
+
+
+def registrar_error(texto):
+    """Anota una línea en el registro de errores (pdf_master_error.log, en la carpeta de usuario),
+    sin cartel. Nunca falla: si ni siquiera se puede escribir el registro, no hay más que hacer."""
+    try:
+        with open(LOG_ERRORES, "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {texto}\n")
+    except (OSError, ValueError):
+        pass  # sin dónde anotar (carpeta de usuario de solo lectura o sin permisos)
+
+
 def guardar_config(datos):
     try:
         CONFIG.write_text(json.dumps(datos), encoding="utf-8")
-    except Exception:
-        pass
+    except (OSError, TypeError, ValueError) as e:
+        registrar_error(f"No se pudo guardar la configuración en {CONFIG}: {e}")
 
 
 def buscar_soffice():
@@ -269,6 +300,17 @@ def _instalar_msi(msi: Path, emit):
     return "error"
 
 
+def _confirmar(emit, titulo, texto, espera=900):
+    """Le pregunta sí/no al usuario desde el hilo de trabajo (los carteles solo se muestran
+    desde la ventana principal: el pedido viaja por la cola de eventos). Sin respuesta, o si
+    quien recibe los eventos no sabe preguntar, la respuesta es no."""
+    evento, caja = threading.Event(), []
+    emit("confirmar", (titulo, texto, caja, evento))
+    if not evento.wait(espera):
+        return False
+    return bool(caja and caja[0])
+
+
 def _por_msi(emit):
     arq, etiqueta = _arquitectura()
     if not arq:
@@ -278,6 +320,7 @@ def _por_msi(emit):
     if not versiones:
         raise RuntimeError("no pude leer la lista de versiones")
     tmp = Path(tempfile.mkdtemp(prefix="lo_instalador_"))
+    sin_hash_ok = False  # el usuario aceptó instalar sin verificar (se pregunta una sola vez)
     try:
         ultimo_error = None
         for v in versiones:
@@ -293,11 +336,23 @@ def _por_msi(emit):
                     try:
                         txt = _pedir(url + ".sha256").read().decode("utf-8", "replace")
                         esperado = re.search(r"\b[0-9a-fA-F]{64}\b", txt)
-                        if esperado and esperado.group(0).lower() != sha.lower():
+                        esperado = esperado.group(0).lower() if esperado else None
+                    except OSError:  # incluye URLError, HTTPError y cortes de red
+                        esperado = None
+                    if esperado:
+                        if esperado != sha.lower():
                             raise IOError("la verificación (SHA-256) no coincide")
                         emit("log", "Descarga verificada.")
-                    except urllib.error.URLError:
-                        emit("log", "(No pude bajar el archivo de verificación; sigo igual.)")
+                    elif not sin_hash_ok:
+                        emit("log", "No pude bajar el archivo de verificación (SHA-256).")
+                        sin_hash_ok = _confirmar(
+                            emit, "No se pudo verificar el instalador",
+                            "No pude comprobar que el instalador de LibreOffice llegó completo y "
+                            "sin cambios (falta su archivo de verificación).\n\nLo más seguro es "
+                            "no instalarlo y bajar LibreOffice directamente desde libreoffice.org.\n\n"
+                            "¿Querés instalarlo igual, sin verificar?")
+                        if not sin_hash_ok:
+                            return "rechazado"
                     resultado = _instalar_msi(msi, emit)
                     if resultado == "cancelado":
                         return "cancelado"
@@ -341,6 +396,11 @@ def instalar_libreoffice(emit):
         r = _por_msi(emit)
         if r == "cancelado":
             emit("log", "Cancelaste la instalación.")
+            return False
+        if r == "rechazado":
+            emit("log", "No instalé LibreOffice porque no pude verificar el instalador. "
+                        "Abro la página oficial: descargalo ahí, instalalo y volvé a apretar Convertir.")
+            emit("abrir_web", URL_PAGINA)
             return False
         if buscar_soffice():
             emit("log", "LibreOffice instalado.")
@@ -470,8 +530,8 @@ CODIGO_PDF = r'''
 import json, os, re, sys
 try:
     sys.stdout.reconfigure(encoding="utf-8")
-except Exception:
-    pass
+except (AttributeError, ValueError, OSError):
+    pass  # sin salida estándar o sin reconfigure: se imprime como venga
 try:
     import pymupdf
 except ImportError:
@@ -600,7 +660,7 @@ def op_merge(c):
         try:
             out.subset_fonts()
         except Exception:
-            pass
+            pass  # recortar fuentes es solo para achicar: si falla, el PDF sale igual
     total = len(out)
     guardar(out, c["salida"], garbage=3, deflate=True)
     return {"total": total, "blancos": blancos, "errores": errores}
@@ -672,7 +732,7 @@ def op_compress(c):
     try:
         d.subset_fonts()
     except Exception:
-        pass
+        pass  # recortar fuentes es solo para achicar: si falla, el PDF sale igual
     destino = c["salida"]
     guardar(d, destino, garbage=4, deflate=True, clean=True,
             deflate_images=True, deflate_fonts=True)
@@ -1410,7 +1470,7 @@ def op_img_pdf(c):
         try:
             doc.subset_fonts()
         except Exception:
-            pass
+            pass  # recortar fuentes es solo para achicar: si falla, el PDF sale igual
     guardar(doc, c["salida"], garbage=3, deflate=True)
     return {"paginas": n}
 
@@ -1497,7 +1557,9 @@ def _otros_pythons():
     return out
 
 
-PAQUETES_PIP = {"pymupdf": "pymupdf", "PIL": "pillow"}
+# Versiones acotadas: la mínima que se probó y el tope de la próxima versión mayor, para que un
+# cambio grande de una dependencia no rompa el programa de un día para el otro.
+PAQUETES_PIP = {"pymupdf": "pymupdf>=1.24,<3", "PIL": "pillow>=10,<14"}
 NOMBRES_COMPONENTE = {"pymupdf": "el componente PDF (PyMuPDF)", "PIL": "el componente de imágenes (Pillow)"}
 
 
@@ -2503,8 +2565,8 @@ class DialogoPaginas(tk.Toplevel):
     def _cerrar(self):
         try:
             self.canvas.unbind_all("<MouseWheel>")
-        except Exception:
-            pass
+        except tk.TclError:
+            pass  # la ventana ya se estaba destruyendo
         shutil.rmtree(self.tmp, ignore_errors=True)
         self.destroy()
 
@@ -3634,7 +3696,7 @@ def registrar_fuentes():
         if nuevas and platform.system() == "Linux" and shutil.which("fc-cache"):
             subprocess.run(["fc-cache", "-f", str(carpeta)], capture_output=True, timeout=60)
     except Exception:
-        pass
+        pass  # las fuentes del tema retro son cosmética: sin ellas se usa otra de reemplazo
 
 
 def elegir_fuentes(raiz):
@@ -3716,7 +3778,7 @@ def area_trabajo(ventana):
             if r.right - r.left >= px(200) and r.bottom - r.top >= px(200):
                 return r.left, r.top, r.right - r.left, r.bottom - r.top
     except Exception:
-        pass
+        pass  # ctypes/Windows: sin el área de trabajo se usa una estimación de la pantalla
     return 0, 0, ancho, max(alto - px(48), px(200))
 
 
@@ -3851,7 +3913,7 @@ def barra_oscura(ventana):
                     hwnd, atributo, ctypes.byref(valor), ctypes.sizeof(valor)) == 0:
                 break
     except Exception:
-        pass
+        pass  # barra de título oscura (DWM): cosmética de Windows, no existe en versiones viejas
 
 
 def _tipo(p: Path):
@@ -5862,7 +5924,6 @@ class App(_BaseTk):
         self.hackeo = None
         self.crt = None
         self.transicion = None
-        self._dnd_probado = False
         self._ok_n, self._actual, self._hay_max = 0, "", False
         self._alto_cabecera, self._alto_fila = None, 32
         self._historial = []  # lo escrito en el registro: (texto, etiqueta)
@@ -6907,7 +6968,7 @@ class App(_BaseTk):
                 self.herr_lista.drop_target_register(DND_FILES)
                 self.herr_lista.dnd_bind("<<Drop>>", self._soltar_herr)
             except Exception:
-                pass
+                pass  # arrastrar y soltar es un extra: si falla, quedan los botones
 
         def bloque(titulo, ayuda):
             ttk.Label(t, text=tx(titulo.upper()), style="Section.TLabel").pack(anchor="w", pady=(12, 0))
@@ -7487,6 +7548,12 @@ class App(_BaseTk):
                     self._estado_moderno()
                 elif tipo == "abrir_web":
                     webbrowser.open(dato)
+                elif tipo == "confirmar":  # pregunta sí/no pedida desde un hilo de trabajo
+                    titulo, texto, caja, evento = dato
+                    try:
+                        caja.append(bool(messagebox.askyesno(titulo, texto, icon="warning")))
+                    finally:
+                        evento.set()
                 elif tipo == "fusion":
                     self.ultima_fusion = Path(dato)
                     self.btn_fusion.pack(side="left", padx=(8, 0))
@@ -7836,11 +7903,8 @@ class App(_BaseTk):
             if self.tema == "retro":
                 self.vacio.config(text="SIN EXPEDIENTES EN LA MESA.\n\nTocá [ + AGREGAR ARCHIVOS ] "
                                        "para empezar")
-            if not es_exe() and not self._dnd_probado and self.cfg.get("dnd_intentos", 0) < 2:
-                self._dnd_probado = True
-                self.cfg["dnd_intentos"] = self.cfg.get("dnd_intentos", 0) + 1
-                guardar_config(self.cfg)
-                threading.Thread(target=self._instalar_dnd, daemon=True).start()
+            # Arrastrar y soltar es opcional y NO se instala solo: si tkinterdnd2 no está, la zona
+            # de archivos ya lo dice y quedan los botones.
             return
         try:
             self.tabla.drop_target_register(DND_FILES)
@@ -7851,17 +7915,6 @@ class App(_BaseTk):
             self.v_dnd.set("")
         except Exception:
             self.v_status.set("Arrastrar y soltar: no disponible (usá los botones)")
-
-    def _instalar_dnd(self):
-        try:
-            exe = _consola(Path(sys.executable))
-            r = subprocess.run([str(exe), "-m", "pip", "install", "--quiet",
-                                "--disable-pip-version-check", "tkinterdnd2"],
-                               capture_output=True, timeout=300, creationflags=NO_WINDOW)
-            if r.returncode == 0:
-                self.cola.put(("log", "Arrastrar y soltar instalado: se activa al reabrir el programa."))
-        except Exception:
-            pass
 
     def _soltar(self, evento):
         self.agregar_rutas(self.tk.splitlist(evento.data))
@@ -8006,8 +8059,8 @@ class App(_BaseTk):
     def _btn_vig(self, texto):
         try:
             self.btn_vig.config(text=texto)
-        except Exception:
-            pass
+        except tk.TclError:
+            pass  # el botón ya no existe (ventana cerrada)
 
     def auto_alternar(self):
         if self.vigilante:
@@ -9352,9 +9405,9 @@ if __name__ == "__main__":
     except Exception:
         texto = traceback.format_exc()
         try:
-            (Path.home() / "pdf_master_error.log").write_text(texto, encoding="utf-8")
-        except Exception:
-            pass
+            LOG_ERRORES.write_text(texto, encoding="utf-8")
+        except OSError:
+            pass  # sin dónde escribir el registro; igual se muestra el cartel
         try:
             raiz = tk.Tk()
             raiz.withdraw()

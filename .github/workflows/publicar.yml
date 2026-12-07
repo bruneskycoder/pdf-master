@@ -22,9 +22,14 @@ jobs:
           python-version: "3.12"
       # pyinstaller es solo de armado: el programa no lo necesita para correr
       - name: Dependencias de armado
-        run: python -m pip install pyinstaller pymupdf pillow
+        run: python -m pip install pyinstaller==6.22.3 pymupdf==2.2 pillow==13.0.0
+      - name: La versión del programa coincide con la etiqueta, y notas del release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python herramientas/notas_release.py "${{ github.ref_name }}" notas-release.md
       - name: Ícono
         run: python herramientas/icono.py
+      - name: Licencias de terceros
+        run: python herramientas/licencias.py
       - name: Armar PDFMaster.exe
         run: python -m PyInstaller --noconfirm pdf_master.spec
       - name: Prueba de humo del ejecutable
@@ -34,10 +39,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: PDF Master ${{ github.ref_name }}
-          body_path: docs/release-6.1.md
+          body_path: notas-release.md
           files: |
             dist/PDFMaster.exe
             pdf_master.pyw
+            LICENCIAS-TERCEROS.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -3,6 +3,7 @@
 #   pyinstaller --noconfirm pdf_master.spec
 # El motor PDF es un archivo que el programa escribe y corre con el propio ejecutable
 # («PDFMaster.exe --motor ...»), así que PyInstaller no ve sus importaciones: se listan acá.
+import os
 import sys
 
 from PyInstaller.utils.hooks import collect_all
@@ -13,6 +14,10 @@ for paquete in ("pymupdf", "PIL"):
     datas += d
     binaries += b
     hiddenimports += h
+# Los textos de licencia de terceros viajan dentro del .exe (los genera herramientas/licencias.py
+# antes de armar; si el archivo no está, se arma igual).
+if os.path.exists("LICENCIAS-TERCEROS.txt"):
+    datas.append(("LICENCIAS-TERCEROS.txt", "."))
 hiddenimports += ["io", "math", "itertools", "runpy", "json", "re"]
 if sys.platform == "win32":
     hiddenimports += ["winreg"]

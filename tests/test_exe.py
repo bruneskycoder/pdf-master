@@ -14,7 +14,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 
 # ------------------------------------------------------------- modo motor
 def test_motor_se_despacha_sin_abrir_tkinter(pm, monkeypatch, tmp_path):
-    motor = tmp_path / "motor.py"
+    motor = tmp_path / "motor_pdf.py"
     motor.write_text("import sys\nprint('hola', sys.argv[1:], __name__)\n", encoding="utf-8")
     llamadas = []
     monkeypatch.setattr(pm.tk, "Tk", lambda *a, **k: llamadas.append("Tk"))
@@ -26,11 +26,29 @@ def test_motor_se_despacha_sin_abrir_tkinter(pm, monkeypatch, tmp_path):
 
 
 def test_motor_imprime_en_la_salida(pm, monkeypatch, tmp_path, capsys):
-    motor = tmp_path / "m.py"
+    motor = tmp_path / "motor_pdf.py"
     motor.write_text("print('@@JSON@@{}')\n", encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["x"])
     pm.correr_motor(["x", "--motor", str(motor), "c"])
     assert "@@JSON@@{}" in capsys.readouterr().out
+
+
+def test_motor_rechaza_otro_nombre_o_otra_carpeta(pm, monkeypatch, tmp_path, capsys):
+    """--motor solo corre motor_pdf.py dentro de la carpeta temporal del sistema."""
+    otro = tmp_path / "otro.py"
+    otro.write_text("print('no debería correr')\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        pm.correr_motor(["x", "--motor", str(otro), "c"])
+    assert e.value.code == 2
+    assert "motor_pdf.py" in capsys.readouterr().err
+    # nombre correcto pero fuera de la carpeta temporal
+    monkeypatch.setattr(pm.tempfile, "gettempdir", lambda: str(tmp_path / "otra_carpeta"))
+    motor = tmp_path / "motor_pdf.py"
+    motor.write_text("print('no debería correr')\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        pm.correr_motor(["x", "--motor", str(motor), "c"])
+    assert e.value.code == 2
+    assert "no debería" not in capsys.readouterr().out
 
 
 def test_sin_motor_no_despacha(pm):
@@ -41,7 +59,7 @@ def test_sin_motor_no_despacha(pm):
 
 def test_motor_sin_salida_estandar_usa_el_archivo(pm, monkeypatch, tmp_path):
     """Con --windowed el exe puede no tener stdout: escribe en PDFMASTER_SALIDA."""
-    motor = tmp_path / "m.py"
+    motor = tmp_path / "motor_pdf.py"
     motor.write_text("print('@@JSON@@{\"ok\": 1}')\n", encoding="utf-8")
     salida = tmp_path / "salida.txt"
     monkeypatch.setenv("PDFMASTER_SALIDA", str(salida))
@@ -54,7 +72,7 @@ def test_motor_sin_salida_estandar_usa_el_archivo(pm, monkeypatch, tmp_path):
 
 def test_el_archivo_principal_despacha_el_motor_antes_que_la_ventana(tmp_path):
     """De punta a punta: ejecutar el .pyw con --motor corre el motor y no abre nada."""
-    motor = tmp_path / "m.py"
+    motor = tmp_path / "motor_pdf.py"
     motor.write_text("print('@@JSON@@{\"ok\": true}')\n", encoding="utf-8")
     r = subprocess.run([sys.executable, str(RAIZ / "pdf_master.pyw"), "--motor", str(motor), "c"],
                        capture_output=True, text=True, timeout=60)
@@ -76,14 +94,17 @@ def test_congelado_no_instala_nada(pm, monkeypatch):
     assert llamadas == []
 
 
-def test_congelado_no_intenta_instalar_arrastrar_y_soltar(pm, app, monkeypatch):
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
+@pytest.mark.parametrize("congelado", [True, False])
+def test_arrastrar_y_soltar_no_se_instala_solo(pm, app, monkeypatch, congelado):
+    """Sin tkinterdnd2 no se lanza pip ni hilo alguno, ni con Python ni congelado."""
+    monkeypatch.setattr(sys, "frozen", congelado, raising=False)
     monkeypatch.setattr(pm, "HAY_DND", False)
-    hilos = []
+    hilos, procesos = [], []
     monkeypatch.setattr(pm.threading, "Thread", lambda *a, **k: hilos.append(k) or None)
-    app._dnd_probado = False
+    monkeypatch.setattr(pm.subprocess, "run", lambda *a, **k: procesos.append(a) or None)
     pm.App._preparar_dnd(app)
-    assert hilos == [] and app._dnd_probado is False
+    assert hilos == [] and procesos == []
+    assert not hasattr(pm.App, "_instalar_dnd")
 
 
 def test_ayuda_del_exe_no_manda_a_pip(pm):
@@ -222,3 +243,103 @@ def test_la_lista_de_reglas_abrevia_la_ruta_como_la_ventana_principal(app_modern
     larga = str(Path("/Users/runneradmin/AppData/Local/Temp/tmpab12cd34/Facultad/Física II"))
     texto = app_moderno._texto_regla({"carpeta": larga, "accion": "fusionar"})
     assert "tmpab12cd34" not in texto and "Facultad" in texto and "…" in texto
+
+
+# ------------------------------------------------------------- configuración y verificación
+def test_guardar_config_registra_el_fallo_sin_cartel(pm, monkeypatch, tmp_path, carteles_sin_bloquear):
+    monkeypatch.setattr(pm, "CONFIG", tmp_path / "no_existe" / "cfg.json")
+    monkeypatch.setattr(pm, "LOG_ERRORES", tmp_path / "pdf_master_error.log")
+    pm.guardar_config({"a": 1})
+    assert "No se pudo guardar la configuración" in (tmp_path / "pdf_master_error.log").read_text(
+        encoding="utf-8")
+    assert carteles_sin_bloquear == []
+
+
+def test_pip_con_versiones_acotadas(pm):
+    assert pm.PAQUETES_PIP["pymupdf"] == "pymupdf>=1.24,<3"
+    assert pm.PAQUETES_PIP["PIL"] == "pillow>=10,<14"
+
+
+class _Resp:
+    def __init__(self, datos, largo=None):
+        self._d, self.headers = datos, {"Content-Length": str(len(datos))}
+
+    def read(self, n=-1):
+        d, self._d = self._d, b""
+        return d
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _simular_descarga(pm, monkeypatch, sha_texto):
+    """Descarga falsa de 101 MB; el .sha256 devuelve sha_texto (o falla si es None)."""
+    contenido = b"x" * (101 * 2**20)
+    pedidos, instalados = [], []
+
+    def pedir(url, timeout=60):
+        pedidos.append(url)
+        if url.endswith(".sha256"):
+            if sha_texto is None:
+                raise pm.urllib.error.URLError("sin red")
+            return _Resp(sha_texto.encode())
+        return _Resp(contenido)
+
+    monkeypatch.setattr(pm, "_pedir", pedir)
+    monkeypatch.setattr(pm, "_versiones_disponibles", lambda: ["25.8.0"])
+    monkeypatch.setattr(pm, "_arquitectura", lambda: ("x86_64", "Win_x86-64"))
+    monkeypatch.setattr(pm, "_instalar_msi", lambda msi, emit: instalados.append(msi) or "ok")
+    import hashlib
+    return hashlib.sha256(contenido).hexdigest(), instalados
+
+
+def _emisor(respuesta, eventos):
+    def emit(tipo, dato):
+        eventos.append((tipo, dato))
+        if tipo == "confirmar":
+            dato[2].append(respuesta)
+            dato[3].set()
+    return emit
+
+
+def test_msi_sin_hash_y_usuario_dice_no_no_se_ejecuta(pm, monkeypatch):
+    _, instalados = _simular_descarga(pm, monkeypatch, None)
+    eventos = []
+    assert pm._por_msi(_emisor(False, eventos)) == "rechazado"
+    assert instalados == []
+    assert [t for t, _ in eventos].count("confirmar") == 1
+
+
+def test_msi_sin_hash_y_usuario_dice_si_se_instala(pm, monkeypatch):
+    _, instalados = _simular_descarga(pm, monkeypatch, None)
+    assert pm._por_msi(_emisor(True, [])) == "ok"
+    assert len(instalados) == 1
+
+
+def test_msi_con_hash_correcto_no_pregunta(pm, monkeypatch):
+    sha, instalados = _simular_descarga(pm, monkeypatch, "")
+    monkeypatch.setattr(pm, "_pedir", lambda url, timeout=60: (
+        _Resp((sha + "  x.msi").encode()) if url.endswith(".sha256") else _Resp(b"x" * (101 * 2**20))))
+    eventos = []
+    assert pm._por_msi(_emisor(False, eventos)) == "ok"
+    assert len(instalados) == 1 and "confirmar" not in [t for t, _ in eventos]
+
+
+def test_msi_con_hash_incorrecto_no_se_ejecuta(pm, monkeypatch):
+    _, instalados = _simular_descarga(pm, monkeypatch, "0" * 64)
+    eventos = []
+    with pytest.raises(RuntimeError):
+        pm._por_msi(_emisor(True, eventos))
+    assert instalados == [] and "confirmar" not in [t for t, _ in eventos]
+
+
+def test_instalar_libreoffice_rechazado_avisa_y_abre_la_web(pm, monkeypatch):
+    monkeypatch.setattr(pm, "ES_WINDOWS", True)
+    monkeypatch.setattr(pm, "_por_msi", lambda emit: "rechazado")
+    monkeypatch.setattr(pm, "_por_winget", lambda emit: pytest.fail("no debe seguir con winget"))
+    eventos = []
+    assert pm.instalar_libreoffice(lambda t, d: eventos.append((t, d))) is False
+    assert ("abrir_web", pm.URL_PAGINA) in eventos
