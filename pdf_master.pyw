@@ -5311,7 +5311,7 @@ class Hackeo:
             app.hackeo = None
         # salir no cancela nada: si la conversión sigue, vuelve la pantalla de trabajo de siempre
         if app.trabajando and app.efectos == "completos" and not app.teatro:
-            app.teatro = Teatro(app, app.medio)
+            app.teatro = Teatro(app, app.lienzo)
 
 
 class Teatro:
@@ -5848,7 +5848,7 @@ class App(_BaseTk):
         Unir cerrado), sin pasarse de la pantalla; el mínimo garantiza 3 filas y las acciones."""
         ancho = min(px(920), self.winfo_screenwidth())
         if self.tema == "retro":
-            alto = max(620, min(760, alto_maximo(self)))
+            alto = min(760, alto_maximo(self))
         else:
             alto = min(self._alto_para(6), alto_maximo(self))
         x0, y0, aw, _ = area_trabajo(self)
@@ -5859,7 +5859,9 @@ class App(_BaseTk):
 
     def _poner_minimos(self):
         if self.tema == "retro":
-            self.minsize(860, 620)
+            self.minsize(860, min(620, alto_maximo(self)))
+            fila, cab = self._medidas_tabla_retro()
+            self.medio.rowconfigure(1, weight=1, minsize=8 + cab + self._filas_minimas() * fila)  # 2 de borde + 6 de aire
         else:
             self.minsize(min(px(860), self.winfo_screenwidth()),
                          min(self._alto_para(self._filas_minimas()), alto_maximo(self)))
@@ -5885,7 +5887,10 @@ class App(_BaseTk):
         """Filas que la tabla nunca baja de mostrar (moderno), según el alto LÓGICO de la pantalla
         (alto / escala): desde 600, tres; por debajo, dos. Lo que no entre se resuelve desplazando
         la página, nunca cortando contenido."""
-        return 3 if self.winfo_screenheight() / self.escala >= 600 else 2
+        alto = self.winfo_screenheight() / self.escala
+        if self.tema == "retro" and alto >= 860:
+            return 5
+        return 3 if alto >= 600 else 2
 
     def _alto_pedido(self):
         """Alto que pide toda la ventana moderna contando la página completa (el lienzo
@@ -6135,6 +6140,14 @@ class App(_BaseTk):
                      bordercolor=PANEL, lightcolor=PANEL2, darkcolor=PANEL2, arrowcolor=GRIS,
                      gripcount=0, arrowsize=12)
         st.map("Vertical.TScrollbar", background=[("active", LINEA)])
+        # barra de la página: fina, verde y sin flechas (solo aparece si el alto no alcanza)
+        st.layout("Pagina.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+            ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
+        st.configure("Pagina.Vertical.TScrollbar", background=ACENTO_OSC, troughcolor=PANEL,
+                     bordercolor=PANEL, lightcolor=ACENTO_OSC, darkcolor=ACENTO_OSC,
+                     gripcount=0, arrowsize=8, relief="flat")
+        st.map("Pagina.Vertical.TScrollbar", background=[("active", ACENTO)],
+               lightcolor=[("active", ACENTO)], darkcolor=[("active", ACENTO)])
         st.configure("Horizontal.TProgressbar", troughcolor=PANEL, background=ACENTO,
                      bordercolor=LINEA, lightcolor=ACENTO, darkcolor=ACENTO, thickness=12)
         # campos
@@ -6232,7 +6245,21 @@ class App(_BaseTk):
         self._sis_tarea = None
 
         # --- parte media en grid: la lista es lo único que se estira o se achica
-        self.medio = medio = ttk.Frame(cont)
+        # Va dentro de un lienzo: si el alto no alcanza, esa zona se desplaza (barra fina verde,
+        # sin flechas); el encabezado, CONVERTIR y la barra de progreso quedan fijos.
+        self.lienzo = lienzo = tk.Canvas(cont, background=BG, highlightthickness=0, borderwidth=0,
+                                         width=1, height=1, yscrollincrement=24)
+        self.barra_pagina = ttk.Scrollbar(cont, style="Pagina.Vertical.TScrollbar",
+                                          command=lienzo.yview)
+        lienzo.configure(yscrollcommand=self.barra_pagina.set)
+        self.medio = medio = ttk.Frame(lienzo)
+        self._ventana_medio = lienzo.create_window(0, 0, window=medio, anchor="nw")
+        self._barra_visible = False
+        lienzo.bind("<Configure>", lambda e: self._acomodar_pagina())
+        medio.bind("<Configure>", lambda e: self._acomodar_pagina())
+        self.bind("<MouseWheel>", self._rueda_pagina)
+        self.bind("<Button-4>", self._rueda_pagina)
+        self.bind("<Button-5>", self._rueda_pagina)
         medio.columnconfigure(0, weight=1)
         medio.rowconfigure(1, weight=1, minsize=92)  # la lista nunca baja de dos filas
         G = lambda w, fila, **kw: w.grid(row=fila, column=0, sticky="ew", **kw)
@@ -6247,8 +6274,13 @@ class App(_BaseTk):
         self.btn_agregar = ttk.Button(fa, text="[ + AGREGAR ARCHIVOS ]", command=self.elegir_archivos)
         self.btn_agregar.pack(side="right", padx=8)
 
-        cuerpo = tk.Frame(medio, background=LINEA, padx=1, pady=1)
-        cuerpo.grid(row=1, column=0, sticky="nsew", pady=(4, 2))
+        # la tabla va en un marco de alto exacto dentro de este espacio: siempre filas enteras
+        self.fr_tabla = tk.Frame(medio, background=BG)
+        self.fr_tabla.grid(row=1, column=0, sticky="nsew", pady=(4, 2))
+        cuerpo = tk.Frame(self.fr_tabla, background=LINEA, padx=1, pady=1)
+        self.cuerpo_tabla = cuerpo
+        self._alto_cabecera = None
+        self.fr_tabla.bind("<Configure>", lambda e: self._ajustar_tabla(e.height))
         cols = ("nombre", "tipo", "pags", "tam", "rango")
         self.tabla = ttk.Treeview(cuerpo, columns=cols, show="headings", selectmode="extended", height=5)
         for c, txt, w, anc in (("nombre", "ARCHIVO", 300, "w"), ("tipo", "TIPO", 100, "w"),
@@ -6361,7 +6393,7 @@ class App(_BaseTk):
         self.vacio.configure(text="SIN EXPEDIENTES EN LA MESA.\n\nArrastrá archivos acá o tocá "
                                   "[ + AGREGAR ARCHIVOS ]")
         self.fr_accion.pack_configure(after=self.fr_estado)
-        medio.pack(fill="both", expand=True)
+        lienzo.pack(fill="both", expand=True)
 
     # ------------------------------------------------------------- tema moderno
     def semi(self, tam):
@@ -6912,7 +6944,7 @@ class App(_BaseTk):
 
     def _pagina_pendiente(self):
         """Pide revisar (una sola vez) si la página necesita barra: cambió lo que ocupa su contenido."""
-        if self.tema == "moderno" and not getattr(self, "_pag_en_cola", False):
+        if not getattr(self, "_pag_en_cola", False):
             self._pag_en_cola = True
             self.after_idle(self._acomodar_pagina)
 
@@ -6946,7 +6978,7 @@ class App(_BaseTk):
 
     def _rueda_pagina(self, e):
         """La rueda desplaza la página, salvo sobre la tabla u otro control que ya se desplaza solo."""
-        if self.tema != "moderno" or not getattr(self, "_barra_visible", False):
+        if not getattr(self, "_barra_visible", False):
             return
         try:
             w = self.winfo_containing(e.x_root, e.y_root)
@@ -6974,7 +7006,7 @@ class App(_BaseTk):
         if self.log_visible:
             self.fr_log.pack_forget()
         else:
-            self.fr_log.pack(fill="x", side="bottom", pady=(8, 0), before=(self.lienzo if self.tema == "moderno" else self.medio))
+            self.fr_log.pack(fill="x", side="bottom", pady=(8, 0), before=self.lienzo)
             self._crecer()
         self.log_visible = not self.log_visible
         if self.tema == "moderno":
@@ -6985,7 +7017,7 @@ class App(_BaseTk):
         """Si lo que se acaba de mostrar no entra, agranda la ventana (sin pasarse de la pantalla)."""
         try:
             self.update_idletasks()
-            pedido = self._alto_pedido() if self.tema == "moderno" else self.winfo_reqheight()
+            pedido = self._alto_pedido()
             falta = pedido - self.winfo_height()
             if falta > 0 and self.state() == "normal":
                 alto = min(self.winfo_height() + falta, alto_maximo(self))
@@ -7130,9 +7162,11 @@ class App(_BaseTk):
         self._actualizar_destino()
 
     def _ajustar_tabla(self, alto):
-        """Tema moderno: la tabla muestra filas enteras (nunca una partida a la mitad)."""
-        if alto < px(40) or self.tema != "moderno":
+        """La tabla muestra filas enteras (nunca una partida a la mitad)."""
+        if alto < px(40):
             return
+        if self.tema != "moderno":
+            return self._ajustar_tabla_retro(alto)
         fila, cab = self._medidas_tabla()
         libre = alto - self._alto_acciones - self._sep_acciones
         n = max((libre - cab) // fila, 1)
@@ -7140,6 +7174,24 @@ class App(_BaseTk):
         self.cuerpo_tabla.place(x=0, y=0, relwidth=1, height=cab + n * fila)
         self.fr_acciones.place(x=0, y=cab + n * fila + self._sep_acciones, relwidth=1,
                                height=self._alto_acciones)
+
+    def _medidas_tabla_retro(self):
+        """(alto de fila, alto de la cabecera) de la tabla retro (la fila es fija, de 30 px). La
+        cabecera se mide una sola vez con una tabla de prueba de una fila: la real, ya ajustada
+        a mano, no devuelve una medida fiable."""
+        if self._alto_cabecera is None:
+            prueba = ttk.Treeview(self, columns=("a",), show="headings", height=1)
+            prueba.heading("a", text="ARCHIVO")
+            prueba.update_idletasks()
+            self._alto_cabecera = max(prueba.winfo_reqheight() - 30, 20)
+            prueba.destroy()
+        return 30, self._alto_cabecera
+
+    def _ajustar_tabla_retro(self, alto):
+        fila, cab = self._medidas_tabla_retro()
+        n = max((alto - 2 - cab) // fila, 1)
+        self.tabla.configure(height=n)
+        self.cuerpo_tabla.place(x=0, y=0, relwidth=1, height=2 + cab + n * fila)
 
     def _mostrar_vacio(self, vacio):
         self._pagina_pendiente()
@@ -7339,7 +7391,7 @@ class App(_BaseTk):
         self.decir_accion("inicio", exp=self.expediente,
                           n=next((len(x) for x in args if isinstance(x, (list, tuple))), 1))
         if self.efectos == "completos" and not self.hackeo:  # con el modo intrusión abierto, el teatro espera
-            self.teatro = Teatro(self, self.medio)
+            self.teatro = Teatro(self, self.lienzo)
         self.barra.config(maximum=1, value=0)
         self._ok_n, self._actual, self._hay_max = 0, "", False
         if self.tema == "moderno":
