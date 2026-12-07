@@ -1,4 +1,4 @@
-# PDF Master
+# <img src="docs/icono/pdf_master.png" width="64" height="64" align="center" alt=""> PDF Master
 
 > **In English:** a one-file desktop tool (Python + tkinter, no installer) that batch-converts Word and PowerPoint to PDF with LibreOffice, merges PDFs (with blank pages after odd-length documents, for double-sided printing), splits, compresses and removes pages, scans photos of sheets into PDFs, and reads Markdown. Clean light/dark interface that follows Windows. The PDF engine runs in a separate process and the whole thing is tested with pytest on Windows and Linux CI. Built with Claude Code; the interface is in Spanish.
 
@@ -26,11 +26,20 @@ Convertí tus Word y PowerPoint a PDF de a muchos por vez y, si querés, unilos 
 
 Atajos: `Ctrl+O` agrega archivos y `Ctrl+Enter` convierte.
 
+## Descargar
+
+Entrá a [**Releases**](../../releases/latest) y bajá una de las dos opciones:
+
+- **`PDFMaster.exe`** (recomendada): un solo archivo, sin instalar Python. Guardalo donde quieras y abrilo con doble clic.
+- **`pdf_master.pyw`**: el mismo programa como archivo de Python, para quien ya tiene Python 3 (ver abajo).
+
+**Si Windows muestra «Windows protegió su PC»:** el `.exe` no está firmado digitalmente, y Windows lo avisa con todo programa nuevo sin firma. No significa que tenga algo malo. Tocá **«Más información»** y después **«Ejecutar de todas formas»**. Algunos antivirus también lo marcan por error (pasa con los programas armados con PyInstaller); si no querés dejar una excepción, usá el `.pyw` con Python, que es texto legible.
+
 ## Cómo usarlo
 
-**Necesitás:** Windows 10 u 11 y Python 3 instalado desde [python.org](https://www.python.org/downloads/) (la instalación normal ya trae lo necesario).
+**Con `PDFMaster.exe`** alcanza con abrirlo. **Con `pdf_master.pyw`** necesitás Windows 10 u 11 y Python 3 instalado desde [python.org](https://www.python.org/downloads/) (la instalación normal ya trae lo necesario).
 
-1. Descargá [`pdf_master.pyw`](pdf_master.pyw) (botón «Download raw file») y guardalo donde quieras.
+1. Descargá el archivo desde [Releases](../../releases/latest) y guardalo donde quieras (del `.pyw` también sirve el botón «Download raw file»).
 2. Abrilo con doble clic.
 3. En la ventana:
    1. **Elegí los archivos** con «Elegir archivos» o arrastrándolos a la zona de archivos.
@@ -40,9 +49,9 @@ Atajos: `Ctrl+O` agrega archivos y `Ctrl+Enter` convierte.
 **La primera vez** el programa prepara solo lo que le falta, y avisa antes:
 
 - **LibreOffice** (gratis, unos 350 MB) para convertir Word y PowerPoint. Lo descarga de la página oficial y Windows pide permiso de administrador: elegí «Sí». Si ya lo tenés, lo usa.
-- **El componente PDF** (PyMuPDF) para unir, dividir y comprimir. Se instala con Python en un minuto.
-- **El componente de imágenes** (Pillow) para escanear fotos. Se instala solo la primera vez que usás el escáner.
-- **Arrastrar y soltar** se instala en segundo plano y funciona desde la segunda vez que abrís el programa.
+- **El componente PDF** (PyMuPDF) para unir, dividir y comprimir. Se instala con Python en un minuto. *(El `.exe` ya lo trae.)*
+- **El componente de imágenes** (Pillow) para escanear fotos. Se instala solo la primera vez que usás el escáner. *(El `.exe` ya lo trae.)*
+- **Arrastrar y soltar** se instala en segundo plano y funciona desde la segunda vez que abrís el programa. *(El `.exe` no lo incluye: se usan los botones.)*
 
 Para unir PDF que ya tenés no hace falta LibreOffice: agregalos, tildá «Unir en un solo PDF» y convertí.
 
@@ -57,12 +66,6 @@ Para unir PDF que ya tenés no hace falta LibreOffice: agregalos, tildá «Unir 
 | El antivirus frena la instalación | Permitila esa única vez, o instalá LibreOffice a mano desde libreoffice.org. |
 | «No pude preparar el componente PDF» | Abrí «Símbolo del sistema» y escribí `python -m pip install pymupdf`. Es lo único que puede pedir consola. |
 | El programa no abre y muestra un error | El detalle queda en `pdf_master_error.log`, en tu carpeta de usuario. Abrí un *issue* con ese texto. |
-
-## Qué guarda en tu PC
-
-- Tus preferencias en `.convertidor_word_pdf.json`, en tu carpeta de usuario (conserva el nombre de versiones anteriores). Ahí también queda el nivel de efectos elegido.
-- Las dos fuentes de la interfaz en `%LOCALAPPDATA%\PDF Master\fuentes`, registradas solo para este programa: no se instalan en Windows.
-- Nada más. No envía tus archivos a ningún lado: todo se procesa en tu PC. Solo se conecta a internet para descargar LibreOffice (documentfoundation.org) y los componentes de Python (pypi.org), y solo si faltan.
 
 ## Qué guarda en tu PC
 
@@ -92,6 +95,7 @@ No programo profesionalmente: construyo con [Claude Code](https://claude.com/cla
 ## Qué no se verificó
 
 - **El aspecto en tu PC.** Las capturas del tema moderno de este README las saca la integración continua en Windows (pantalla de 1024x768, escala 100 %); las del tema retro son de Linux. No se miró a ojo la apariencia oscura ni la barra de título oscura de Windows 10/11, y la lectura del registro para elegir claro u oscuro se probó con un registro simulado, no con un Windows real cambiando de modo. La nitidez con escala de pantalla del 125 o 150 % se probó forzando la escala en Linux; la declaración de «consciente de DPI» de Windows no se probó en un Windows real.
+- **El `.exe` en una PC real.** Se arma y se prueba en la integración continua (el motor PDF y el de imágenes responden), pero no se probó la ventana completa con un Windows limpio ni con cada antivirus.
 - **Arrastrar y soltar**, y que **PDFsam** reciba los archivos que le manda el programa.
 - **La instalación de LibreOffice** en una PC limpia con permisos de administrador.
 - **El escáner** se probó con fotos sintéticas (hoja torcida, con sombra, en perspectiva, con sellos, sobre fondo oscuro o con ruido), no con fotos reales de cámara: la detección automática puede fallar con fondos claros o cargados, y para eso están las esquinas arrastrables y «Toda la hoja». Las fotos HEIC de iPhone no se leen: hay que exportarlas como JPG.
@@ -107,6 +111,8 @@ python -m pytest -q
 ```
 
 En Linux, las pruebas de interfaz necesitan pantalla: `xvfb-run -a python -m pytest -q`. La prueba de conversión real se saltea si LibreOffice no está instalado. Para regenerar las capturas: `python tests/captura.py docs/capturas`.
+
+El ícono se dibuja con Pillow: `python herramientas/icono.py` genera `docs/icono/`. El ejecutable se arma con PyInstaller (solo para armar, el programa no lo necesita): `python -m pip install pyinstaller` y `python -m pyinstaller --noconfirm pdf_master.spec`; `python tests/humo_exe.py dist/PDFMaster.exe` lo prueba. Al subir una etiqueta `v…`, `.github/workflows/publicar.yml` hace todo eso y publica el release.
 
 El código está en un solo archivo, en este orden: motor sin interfaz (`filtrar_archivos`, `destino_pdf`, `convertir_lote`, `trabajo`…), el motor PDF que corre aparte (`CODIGO_PDF`), carpetas automáticas (`Vigilante`), la interfaz (`App`, `DialogoPaginas`, `Escaner`, `LectorMD`) y las fuentes embebidas.
 

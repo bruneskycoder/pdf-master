@@ -39,3 +39,21 @@ jobs:
         with:
           name: capturas-windows
           path: capturas-windows/
+
+  ejecutable:
+    # Arma PDFMaster.exe en cada push y lo prueba, para enterarse de una rotura antes de la etiqueta.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependencias de armado
+        run: python -m pip install pyinstaller pymupdf pillow
+      - name: Ícono
+        run: python herramientas/icono.py
+      - name: Armar PDFMaster.exe
+        run: python -m pyinstaller --noconfirm pdf_master.spec
+      - name: Prueba de humo del ejecutable
+        run: python tests/humo_exe.py dist/PDFMaster.exe
