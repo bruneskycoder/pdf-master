@@ -6,7 +6,9 @@ venv/
 build/
 dist/
 *.spec
+!pdf_master.spec
 capturas-windows/
 pdf_master_error.log
 .DS_Store
 Thumbs.db
+.claude/worktrees/
