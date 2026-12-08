@@ -28,6 +28,58 @@ import re
 import shutil
 import subprocess
 import sys
+
+
+def correr_motor(argv):
+    """Modo motor: «PDFMaster.exe --motor <archivo_del_motor> <cfg>». El .exe no trae un Python
+    aparte, así que el motor PDF corre llamándose a sí mismo. Devuelve True si despachó (y
+    entonces no hay que abrir ninguna ventana) y False si no era ese modo."""
+    if len(argv) < 3 or argv[1] != "--motor":
+        return False
+    import runpy
+    import tempfile
+    from pathlib import Path  # esta función corre antes de los imports del resto del archivo
+    # Seguridad: solo corre «motor_pdf.py» dentro de la carpeta temporal del sistema (donde lo
+    # deja pdf_op). Cualquier otra ruta se rechaza, para que --motor no sirva de atajo para
+    # ejecutar archivos ajenos.
+    try:
+        ruta_motor = Path(argv[2]).resolve()
+        temporal = Path(tempfile.gettempdir()).resolve()
+        permitido = ruta_motor.name == "motor_pdf.py" and temporal in ruta_motor.parents
+    except (OSError, ValueError, RuntimeError):
+        permitido = False
+    if not permitido:
+        try:
+            print("PDF Master: --motor solo ejecuta motor_pdf.py dentro de la carpeta temporal "
+                  "del sistema.", file=sys.stderr if sys.stderr else sys.__stderr__)
+        except (OSError, ValueError, AttributeError):
+            pass  # sin consola ni stderr no hay a dónde avisar; igual se sale con código 2
+        sys.exit(2)
+    # Sin consola (--windowed) puede no haber salida estándar: se usa el archivo que pida
+    # pdf_op en PDFMASTER_SALIDA, y si tampoco hay, la basura (el motor imprime y no debe fallar).
+    if sys.stdout is None:
+        destino = os.environ.get("PDFMASTER_SALIDA")
+        try:
+            sys.stdout = open(destino, "w", encoding="utf-8") if destino else open(
+                os.devnull, "w", encoding="utf-8")
+        except OSError:
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    sys.argv = [str(ruta_motor)] + list(argv[3:])
+    try:
+        runpy.run_path(str(ruta_motor), run_name="__main__")
+    finally:
+        try:
+            sys.stdout.flush()
+        except (OSError, ValueError, AttributeError):
+            pass  # la salida ya estaba cerrada: no hay nada que vaciar
+    return True
+
+
+if __name__ == "__main__" and correr_motor(sys.argv):
+    sys.exit(0)
+
 import tempfile
 import threading
 import time
@@ -74,12 +126,19 @@ except Exception:
     _BaseTk = tk.Tk
     HAY_DND = False
 
-VERSION = "6.0"
+VERSION = "6.1"
 CONVERTIBLES = {".docx", ".doc", ".pptx", ".ppt"}
 EXT = CONVERTIBLES | {".pdf"}
 CONFIG = Path.home() / ".convertidor_word_pdf.json"
 ES_WINDOWS = platform.system() == "Windows"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def es_exe():
+    """True si corre congelado (PDFMaster.exe armado con PyInstaller): no hay Python aparte."""
+    return bool(getattr(sys, "frozen", False))
+
+
 URL_BASE = "https://download.documentfoundation.org/libreoffice/stable/"
 URL_PAGINA = "https://www.libreoffice.org/download/download-libreoffice/"
 URL_PDFSAM = "https://pdfsam.org/pdfsam-basic/"
@@ -94,11 +153,24 @@ def cargar_config():
         return {}
 
 
+LOG_ERRORES = Path.home() / "pdf_master_error.log"
+
+
+def registrar_error(texto):
+    """Anota una línea en el registro de errores (pdf_master_error.log, en la carpeta de usuario),
+    sin cartel. Nunca falla: si ni siquiera se puede escribir el registro, no hay más que hacer."""
+    try:
+        with open(LOG_ERRORES, "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {texto}\n")
+    except (OSError, ValueError):
+        pass  # sin dónde anotar (carpeta de usuario de solo lectura o sin permisos)
+
+
 def guardar_config(datos):
     try:
         CONFIG.write_text(json.dumps(datos), encoding="utf-8")
-    except Exception:
-        pass
+    except (OSError, TypeError, ValueError) as e:
+        registrar_error(f"No se pudo guardar la configuración en {CONFIG}: {e}")
 
 
 def buscar_soffice():
@@ -228,6 +300,17 @@ def _instalar_msi(msi: Path, emit):
     return "error"
 
 
+def _confirmar(emit, titulo, texto, espera=900):
+    """Le pregunta sí/no al usuario desde el hilo de trabajo (los carteles solo se muestran
+    desde la ventana principal: el pedido viaja por la cola de eventos). Sin respuesta, o si
+    quien recibe los eventos no sabe preguntar, la respuesta es no."""
+    evento, caja = threading.Event(), []
+    emit("confirmar", (titulo, texto, caja, evento))
+    if not evento.wait(espera):
+        return False
+    return bool(caja and caja[0])
+
+
 def _por_msi(emit):
     arq, etiqueta = _arquitectura()
     if not arq:
@@ -237,6 +320,7 @@ def _por_msi(emit):
     if not versiones:
         raise RuntimeError("no pude leer la lista de versiones")
     tmp = Path(tempfile.mkdtemp(prefix="lo_instalador_"))
+    sin_hash_ok = False  # el usuario aceptó instalar sin verificar (se pregunta una sola vez)
     try:
         ultimo_error = None
         for v in versiones:
@@ -252,11 +336,23 @@ def _por_msi(emit):
                     try:
                         txt = _pedir(url + ".sha256").read().decode("utf-8", "replace")
                         esperado = re.search(r"\b[0-9a-fA-F]{64}\b", txt)
-                        if esperado and esperado.group(0).lower() != sha.lower():
+                        esperado = esperado.group(0).lower() if esperado else None
+                    except OSError:  # incluye URLError, HTTPError y cortes de red
+                        esperado = None
+                    if esperado:
+                        if esperado != sha.lower():
                             raise IOError("la verificación (SHA-256) no coincide")
                         emit("log", "Descarga verificada.")
-                    except urllib.error.URLError:
-                        emit("log", "(No pude bajar el archivo de verificación; sigo igual.)")
+                    elif not sin_hash_ok:
+                        emit("log", "No pude bajar el archivo de verificación (SHA-256).")
+                        sin_hash_ok = _confirmar(
+                            emit, "No se pudo verificar el instalador",
+                            "No pude comprobar que el instalador de LibreOffice llegó completo y "
+                            "sin cambios (falta su archivo de verificación).\n\nLo más seguro es "
+                            "no instalarlo y bajar LibreOffice directamente desde libreoffice.org.\n\n"
+                            "¿Querés instalarlo igual, sin verificar?")
+                        if not sin_hash_ok:
+                            return "rechazado"
                     resultado = _instalar_msi(msi, emit)
                     if resultado == "cancelado":
                         return "cancelado"
@@ -300,6 +396,11 @@ def instalar_libreoffice(emit):
         r = _por_msi(emit)
         if r == "cancelado":
             emit("log", "Cancelaste la instalación.")
+            return False
+        if r == "rechazado":
+            emit("log", "No instalé LibreOffice porque no pude verificar el instalador. "
+                        "Abro la página oficial: descargalo ahí, instalalo y volvé a apretar Convertir.")
+            emit("abrir_web", URL_PAGINA)
             return False
         if buscar_soffice():
             emit("log", "LibreOffice instalado.")
@@ -429,8 +530,8 @@ CODIGO_PDF = r'''
 import json, os, re, sys
 try:
     sys.stdout.reconfigure(encoding="utf-8")
-except Exception:
-    pass
+except (AttributeError, ValueError, OSError):
+    pass  # sin salida estándar o sin reconfigure: se imprime como venga
 try:
     import pymupdf
 except ImportError:
@@ -559,7 +660,7 @@ def op_merge(c):
         try:
             out.subset_fonts()
         except Exception:
-            pass
+            pass  # recortar fuentes es solo para achicar: si falla, el PDF sale igual
     total = len(out)
     guardar(out, c["salida"], garbage=3, deflate=True)
     return {"total": total, "blancos": blancos, "errores": errores}
@@ -631,7 +732,7 @@ def op_compress(c):
     try:
         d.subset_fonts()
     except Exception:
-        pass
+        pass  # recortar fuentes es solo para achicar: si falla, el PDF sale igual
     destino = c["salida"]
     guardar(d, destino, garbage=4, deflate=True, clean=True,
             deflate_images=True, deflate_fonts=True)
@@ -1369,7 +1470,7 @@ def op_img_pdf(c):
         try:
             doc.subset_fonts()
         except Exception:
-            pass
+            pass  # recortar fuentes es solo para achicar: si falla, el PDF sale igual
     guardar(doc, c["salida"], garbage=3, deflate=True)
     return {"paginas": n}
 
@@ -1456,7 +1557,9 @@ def _otros_pythons():
     return out
 
 
-PAQUETES_PIP = {"pymupdf": "pymupdf", "PIL": "pillow"}
+# Versiones acotadas: la mínima que se probó y el tope de la próxima versión mayor, para que un
+# cambio grande de una dependencia no rompa el programa de un día para el otro.
+PAQUETES_PIP = {"pymupdf": "pymupdf>=1.24,<3", "PIL": "pillow>=10,<14"}
 NOMBRES_COMPONENTE = {"pymupdf": "el componente PDF (PyMuPDF)", "PIL": "el componente de imágenes (Pillow)"}
 
 
@@ -1464,6 +1567,22 @@ def python_con(modulos, emit, instalar=True):
     """Devuelve un Python que tenga todos los módulos pedidos (instalando con pip los que
     falten en el Python actual), o None."""
     clave = tuple(modulos)
+    if es_exe():
+        # congelado, el motor es el propio .exe: no se busca otro Python ni se instala nada
+        # (PyMuPDF y Pillow vienen incluidos). Si faltara algo, se avisa con un texto claro.
+        import importlib.util
+        faltan = []
+        for m in clave:
+            try:
+                if importlib.util.find_spec(m) is None:
+                    faltan.append(m)
+            except Exception:
+                faltan.append(m)
+        if faltan:
+            emit("log", "A este programa le falta " + " y ".join(NOMBRES_COMPONENTE.get(m, m)
+                                                           for m in faltan) + ".")
+            return None
+        return Path(sys.executable)
     if _PY_PDF.get(clave) and Path(_PY_PDF[clave]).exists():
         return Path(_PY_PDF[clave])
     completo = lambda exe: all(_tiene_modulo(exe, m) for m in clave)
@@ -1504,12 +1623,25 @@ def python_con_pymupdf(emit, instalar=True):
     return python_con(("pymupdf",), emit, instalar)
 
 
-AYUDA_PYMUPDF = ("No pude preparar el componente PDF (PyMuPDF).\n\n"
-                 "Solución manual: abrí una consola (cmd) y ejecutá:\n"
-                 "python -m pip install pymupdf\n\nDespués volvé a intentar.")
-AYUDA_IMAGENES = ("No pude preparar los componentes para escanear fotos (PyMuPDF y Pillow).\n\n"
-                  "Solución manual: abrí una consola (cmd) y ejecutá:\n"
-                  "python -m pip install pymupdf pillow\n\nDespués volvé a intentar.")
+def texto_ayuda(imagenes, exe=False):
+    """Mensaje cuando falta un componente: con Python se explica cómo instalarlo; el .exe ya
+    los trae, así que si faltan está dañado y conviene bajarlo de nuevo."""
+    if exe:
+        return ("Este PDFMaster.exe no trae completo el componente "
+                + ("de imágenes y PDF" if imagenes else "PDF") + ".\n\nDescargalo de nuevo "
+                "desde la página de Releases del proyecto; si sigue igual, usá pdf_master.pyw "
+                "con Python.")
+    if imagenes:
+        return ("No pude preparar los componentes para escanear fotos (PyMuPDF y Pillow).\n\n"
+                "Solución manual: abrí una consola (cmd) y ejecutá:\n"
+                "python -m pip install pymupdf pillow\n\nDespués volvé a intentar.")
+    return ("No pude preparar el componente PDF (PyMuPDF).\n\n"
+            "Solución manual: abrí una consola (cmd) y ejecutá:\n"
+            "python -m pip install pymupdf\n\nDespués volvé a intentar.")
+
+
+AYUDA_PYMUPDF = texto_ayuda(False, es_exe())
+AYUDA_IMAGENES = texto_ayuda(True, es_exe())
 
 
 def pdf_op(cfg, emit, timeout=1800, instalar=True):
@@ -1528,12 +1660,24 @@ def pdf_op(cfg, emit, timeout=1800, instalar=True):
         # 32.767 caracteres y el código del motor ya es más largo (rompió la 5.7 en Windows).
         motor = tmp / "motor_pdf.py"
         motor.write_text(CODIGO_PDF, encoding="utf-8")
-        r = subprocess.run([str(py), str(motor), str(f)], capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=timeout,
-                           creationflags=NO_WINDOW)
-        for linea in reversed(r.stdout.splitlines()):
-            if linea.startswith("@@JSON@@"):
-                return json.loads(linea[8:])
+        entorno = None
+        salida = tmp / "salida.txt"
+        if es_exe():
+            # el .exe se llama a sí mismo en modo motor (ver correr_motor)
+            orden = [str(py), "--motor", str(motor), str(f)]
+            entorno = dict(os.environ, PDFMASTER_SALIDA=str(salida))
+        else:
+            orden = [str(py), str(motor), str(f)]
+        r = subprocess.run(orden, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout, creationflags=NO_WINDOW,
+                           env=entorno)
+        textos = [r.stdout or ""]
+        if salida.exists():
+            textos.append(salida.read_text(encoding="utf-8", errors="replace"))
+        for texto in textos:
+            for linea in reversed(texto.splitlines()):
+                if linea.startswith("@@JSON@@"):
+                    return json.loads(linea[8:])
         return {"error": "el motor PDF no respondió: " + (r.stderr or "")[-300:].strip()}
     except subprocess.TimeoutExpired:
         return {"error": "la operación tardó demasiado y se canceló"}
@@ -2421,8 +2565,8 @@ class DialogoPaginas(tk.Toplevel):
     def _cerrar(self):
         try:
             self.canvas.unbind_all("<MouseWheel>")
-        except Exception:
-            pass
+        except tk.TclError:
+            pass  # la ventana ya se estaba destruyendo
         shutil.rmtree(self.tmp, ignore_errors=True)
         self.destroy()
 
@@ -3552,7 +3696,7 @@ def registrar_fuentes():
         if nuevas and platform.system() == "Linux" and shutil.which("fc-cache"):
             subprocess.run(["fc-cache", "-f", str(carpeta)], capture_output=True, timeout=60)
     except Exception:
-        pass
+        pass  # las fuentes del tema retro son cosmética: sin ellas se usa otra de reemplazo
 
 
 def elegir_fuentes(raiz):
@@ -3634,7 +3778,7 @@ def area_trabajo(ventana):
             if r.right - r.left >= px(200) and r.bottom - r.top >= px(200):
                 return r.left, r.top, r.right - r.left, r.bottom - r.top
     except Exception:
-        pass
+        pass  # ctypes/Windows: sin el área de trabajo se usa una estimación de la pantalla
     return 0, 0, ancho, max(alto - px(48), px(200))
 
 
@@ -3737,6 +3881,19 @@ def declarar_dpi():
         return False
 
 
+def declarar_app_id():
+    """Windows: identifica al programa ante la barra de tareas para que muestre su ícono y no el
+    de Python. Fuera de Windows, o si falla, no hace nada."""
+    if not ES_WINDOWS:
+        return False
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PDFMaster.App")
+        return True
+    except Exception:
+        return False
+
+
 _PROPIOS = {"markdown": "Markdown", "word": "Word", "powerpoint": "PowerPoint"}
 TEMA_ACTUAL = ["retro"]  # el tema de la ventana principal (lo fija App)
 
@@ -3756,7 +3913,7 @@ def barra_oscura(ventana):
                     hwnd, atributo, ctypes.byref(valor), ctypes.sizeof(valor)) == 0:
                 break
     except Exception:
-        pass
+        pass  # barra de título oscura (DWM): cosmética de Windows, no existe en versiones viejas
 
 
 def _tipo(p: Path):
@@ -5311,7 +5468,7 @@ class Hackeo:
             app.hackeo = None
         # salir no cancela nada: si la conversión sigue, vuelve la pantalla de trabajo de siempre
         if app.trabajando and app.efectos == "completos" and not app.teatro:
-            app.teatro = Teatro(app, app.medio)
+            app.teatro = Teatro(app, app.lienzo)
 
 
 class Teatro:
@@ -5741,10 +5898,12 @@ class App(_BaseTk):
     def __init__(self):
         registrar_fuentes()
         declarar_dpi()
+        declarar_app_id()
         super().__init__()
         self.title("PDF Master")
         self.cfg = cargar_config()
         self.tema = cargar_tema(self.cfg)  # la paleta, antes de armar nada
+        self._poner_icono()
         if self.ESCALA_FORZADA:
             self.tk.call("tk", "scaling", self.ESCALA_FORZADA * 96 / 72)
         self._scaling_sistema = float(self.tk.call("tk", "scaling"))
@@ -5765,7 +5924,6 @@ class App(_BaseTk):
         self.hackeo = None
         self.crt = None
         self.transicion = None
-        self._dnd_probado = False
         self._ok_n, self._actual, self._hay_max = 0, "", False
         self._alto_cabecera, self._alto_fila = None, 32
         self._historial = []  # lo escrito en el registro: (texto, etiqueta)
@@ -5848,7 +6006,7 @@ class App(_BaseTk):
         Unir cerrado), sin pasarse de la pantalla; el mínimo garantiza 3 filas y las acciones."""
         ancho = min(px(920), self.winfo_screenwidth())
         if self.tema == "retro":
-            alto = max(620, min(760, alto_maximo(self)))
+            alto = min(760, alto_maximo(self))
         else:
             alto = min(self._alto_para(6), alto_maximo(self))
         x0, y0, aw, _ = area_trabajo(self)
@@ -5859,7 +6017,9 @@ class App(_BaseTk):
 
     def _poner_minimos(self):
         if self.tema == "retro":
-            self.minsize(860, 620)
+            self.minsize(860, min(620, alto_maximo(self)))
+            fila, cab = self._medidas_tabla_retro()
+            self.medio.rowconfigure(1, weight=1, minsize=8 + cab + self._filas_minimas() * fila)  # 2 de borde + 6 de aire
         else:
             self.minsize(min(px(860), self.winfo_screenwidth()),
                          min(self._alto_para(self._filas_minimas()), alto_maximo(self)))
@@ -5885,7 +6045,10 @@ class App(_BaseTk):
         """Filas que la tabla nunca baja de mostrar (moderno), según el alto LÓGICO de la pantalla
         (alto / escala): desde 600, tres; por debajo, dos. Lo que no entre se resuelve desplazando
         la página, nunca cortando contenido."""
-        return 3 if self.winfo_screenheight() / self.escala >= 600 else 2
+        alto = self.winfo_screenheight() / self.escala
+        if self.tema == "retro" and alto >= 860:
+            return 5
+        return 3 if alto >= 600 else 2
 
     def _alto_pedido(self):
         """Alto que pide toda la ventana moderna contando la página completa (el lienzo
@@ -5986,6 +6149,20 @@ class App(_BaseTk):
             self._secreto = []
             self.cambiar_tema("moderno")
 
+    def _poner_icono(self):
+        """Ícono de la ventana (y de las secundarias, que lo heredan): el del tema actual."""
+        pref = "retro" if self.tema == "retro" else "moderno"
+        try:
+            if not hasattr(self, "_iconos"):
+                self._iconos = {}
+            if pref not in self._iconos:
+                self._iconos[pref] = [tk.PhotoImage(data=ICONOS_B64[f"{pref}_{t}"], master=self)
+                                      for t in (64, 32)]
+            self.iconphoto(True, *self._iconos[pref])
+            self.icono_actual = pref
+        except Exception:
+            pass  # sin ícono propio el programa funciona igual
+
     def cambiar_tema(self, nombre, transicion=False):
         """Guarda el tema y reconstruye la ventana principal (y cierra las secundarias),
         conservando la lista de archivos, los rangos y las opciones. En moderno no queda nada
@@ -6019,6 +6196,7 @@ class App(_BaseTk):
                 w.destroy()
         self._win_herr = self._win_auto = self._win_esc = self._win_md = None
         self.tema = cargar_tema(self.cfg)
+        self._poner_icono()
         self._aplicar_escala()
         self._poner_tema_retro(self.tema == "retro")
         if self.tema == "retro" and cubierta:
@@ -6135,6 +6313,14 @@ class App(_BaseTk):
                      bordercolor=PANEL, lightcolor=PANEL2, darkcolor=PANEL2, arrowcolor=GRIS,
                      gripcount=0, arrowsize=12)
         st.map("Vertical.TScrollbar", background=[("active", LINEA)])
+        # barra de la página: fina, verde y sin flechas (solo aparece si el alto no alcanza)
+        st.layout("Pagina.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+            ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
+        st.configure("Pagina.Vertical.TScrollbar", background=ACENTO_OSC, troughcolor=PANEL,
+                     bordercolor=PANEL, lightcolor=ACENTO_OSC, darkcolor=ACENTO_OSC,
+                     gripcount=0, arrowsize=8, relief="flat")
+        st.map("Pagina.Vertical.TScrollbar", background=[("active", ACENTO)],
+               lightcolor=[("active", ACENTO)], darkcolor=[("active", ACENTO)])
         st.configure("Horizontal.TProgressbar", troughcolor=PANEL, background=ACENTO,
                      bordercolor=LINEA, lightcolor=ACENTO, darkcolor=ACENTO, thickness=12)
         # campos
@@ -6232,7 +6418,21 @@ class App(_BaseTk):
         self._sis_tarea = None
 
         # --- parte media en grid: la lista es lo único que se estira o se achica
-        self.medio = medio = ttk.Frame(cont)
+        # Va dentro de un lienzo: si el alto no alcanza, esa zona se desplaza (barra fina verde,
+        # sin flechas); el encabezado, CONVERTIR y la barra de progreso quedan fijos.
+        self.lienzo = lienzo = tk.Canvas(cont, background=BG, highlightthickness=0, borderwidth=0,
+                                         width=1, height=1, yscrollincrement=24)
+        self.barra_pagina = ttk.Scrollbar(cont, style="Pagina.Vertical.TScrollbar",
+                                          command=lienzo.yview)
+        lienzo.configure(yscrollcommand=self.barra_pagina.set)
+        self.medio = medio = ttk.Frame(lienzo)
+        self._ventana_medio = lienzo.create_window(0, 0, window=medio, anchor="nw")
+        self._barra_visible = False
+        lienzo.bind("<Configure>", lambda e: self._acomodar_pagina())
+        medio.bind("<Configure>", lambda e: self._acomodar_pagina())
+        self.bind("<MouseWheel>", self._rueda_pagina)
+        self.bind("<Button-4>", self._rueda_pagina)
+        self.bind("<Button-5>", self._rueda_pagina)
         medio.columnconfigure(0, weight=1)
         medio.rowconfigure(1, weight=1, minsize=92)  # la lista nunca baja de dos filas
         G = lambda w, fila, **kw: w.grid(row=fila, column=0, sticky="ew", **kw)
@@ -6247,8 +6447,13 @@ class App(_BaseTk):
         self.btn_agregar = ttk.Button(fa, text="[ + AGREGAR ARCHIVOS ]", command=self.elegir_archivos)
         self.btn_agregar.pack(side="right", padx=8)
 
-        cuerpo = tk.Frame(medio, background=LINEA, padx=1, pady=1)
-        cuerpo.grid(row=1, column=0, sticky="nsew", pady=(4, 2))
+        # la tabla va en un marco de alto exacto dentro de este espacio: siempre filas enteras
+        self.fr_tabla = tk.Frame(medio, background=BG)
+        self.fr_tabla.grid(row=1, column=0, sticky="nsew", pady=(4, 2))
+        cuerpo = tk.Frame(self.fr_tabla, background=LINEA, padx=1, pady=1)
+        self.cuerpo_tabla = cuerpo
+        self._alto_cabecera = None
+        self.fr_tabla.bind("<Configure>", lambda e: self._ajustar_tabla(e.height))
         cols = ("nombre", "tipo", "pags", "tam", "rango")
         self.tabla = ttk.Treeview(cuerpo, columns=cols, show="headings", selectmode="extended", height=5)
         for c, txt, w, anc in (("nombre", "ARCHIVO", 300, "w"), ("tipo", "TIPO", 100, "w"),
@@ -6361,7 +6566,7 @@ class App(_BaseTk):
         self.vacio.configure(text="SIN EXPEDIENTES EN LA MESA.\n\nArrastrá archivos acá o tocá "
                                   "[ + AGREGAR ARCHIVOS ]")
         self.fr_accion.pack_configure(after=self.fr_estado)
-        medio.pack(fill="both", expand=True)
+        lienzo.pack(fill="both", expand=True)
 
     # ------------------------------------------------------------- tema moderno
     def semi(self, tam):
@@ -6795,7 +7000,7 @@ class App(_BaseTk):
                 self.herr_lista.drop_target_register(DND_FILES)
                 self.herr_lista.dnd_bind("<<Drop>>", self._soltar_herr)
             except Exception:
-                pass
+                pass  # arrastrar y soltar es un extra: si falla, quedan los botones
 
         def bloque(titulo, ayuda):
             ttk.Label(t, text=tx(titulo.upper()), style="Section.TLabel").pack(anchor="w", pady=(12, 0))
@@ -6912,7 +7117,7 @@ class App(_BaseTk):
 
     def _pagina_pendiente(self):
         """Pide revisar (una sola vez) si la página necesita barra: cambió lo que ocupa su contenido."""
-        if self.tema == "moderno" and not getattr(self, "_pag_en_cola", False):
+        if not getattr(self, "_pag_en_cola", False):
             self._pag_en_cola = True
             self.after_idle(self._acomodar_pagina)
 
@@ -6946,7 +7151,7 @@ class App(_BaseTk):
 
     def _rueda_pagina(self, e):
         """La rueda desplaza la página, salvo sobre la tabla u otro control que ya se desplaza solo."""
-        if self.tema != "moderno" or not getattr(self, "_barra_visible", False):
+        if not getattr(self, "_barra_visible", False):
             return
         try:
             w = self.winfo_containing(e.x_root, e.y_root)
@@ -6974,7 +7179,7 @@ class App(_BaseTk):
         if self.log_visible:
             self.fr_log.pack_forget()
         else:
-            self.fr_log.pack(fill="x", side="bottom", pady=(8, 0), before=(self.lienzo if self.tema == "moderno" else self.medio))
+            self.fr_log.pack(fill="x", side="bottom", pady=(8, 0), before=self.lienzo)
             self._crecer()
         self.log_visible = not self.log_visible
         if self.tema == "moderno":
@@ -6985,7 +7190,7 @@ class App(_BaseTk):
         """Si lo que se acaba de mostrar no entra, agranda la ventana (sin pasarse de la pantalla)."""
         try:
             self.update_idletasks()
-            pedido = self._alto_pedido() if self.tema == "moderno" else self.winfo_reqheight()
+            pedido = self._alto_pedido()
             falta = pedido - self.winfo_height()
             if falta > 0 and self.state() == "normal":
                 alto = min(self.winfo_height() + falta, alto_maximo(self))
@@ -7130,9 +7335,11 @@ class App(_BaseTk):
         self._actualizar_destino()
 
     def _ajustar_tabla(self, alto):
-        """Tema moderno: la tabla muestra filas enteras (nunca una partida a la mitad)."""
-        if alto < px(40) or self.tema != "moderno":
+        """La tabla muestra filas enteras (nunca una partida a la mitad)."""
+        if alto < px(40):
             return
+        if self.tema != "moderno":
+            return self._ajustar_tabla_retro(alto)
         fila, cab = self._medidas_tabla()
         libre = alto - self._alto_acciones - self._sep_acciones
         n = max((libre - cab) // fila, 1)
@@ -7140,6 +7347,24 @@ class App(_BaseTk):
         self.cuerpo_tabla.place(x=0, y=0, relwidth=1, height=cab + n * fila)
         self.fr_acciones.place(x=0, y=cab + n * fila + self._sep_acciones, relwidth=1,
                                height=self._alto_acciones)
+
+    def _medidas_tabla_retro(self):
+        """(alto de fila, alto de la cabecera) de la tabla retro (la fila es fija, de 30 px). La
+        cabecera se mide una sola vez con una tabla de prueba de una fila: la real, ya ajustada
+        a mano, no devuelve una medida fiable."""
+        if self._alto_cabecera is None:
+            prueba = ttk.Treeview(self, columns=("a",), show="headings", height=1)
+            prueba.heading("a", text="ARCHIVO")
+            prueba.update_idletasks()
+            self._alto_cabecera = max(prueba.winfo_reqheight() - 30, 20)
+            prueba.destroy()
+        return 30, self._alto_cabecera
+
+    def _ajustar_tabla_retro(self, alto):
+        fila, cab = self._medidas_tabla_retro()
+        n = max((alto - 2 - cab) // fila, 1)
+        self.tabla.configure(height=n)
+        self.cuerpo_tabla.place(x=0, y=0, relwidth=1, height=2 + cab + n * fila)
 
     def _mostrar_vacio(self, vacio):
         self._pagina_pendiente()
@@ -7339,7 +7564,7 @@ class App(_BaseTk):
         self.decir_accion("inicio", exp=self.expediente,
                           n=next((len(x) for x in args if isinstance(x, (list, tuple))), 1))
         if self.efectos == "completos" and not self.hackeo:  # con el modo intrusión abierto, el teatro espera
-            self.teatro = Teatro(self, self.medio)
+            self.teatro = Teatro(self, self.lienzo)
         self.barra.config(maximum=1, value=0)
         self._ok_n, self._actual, self._hay_max = 0, "", False
         if self.tema == "moderno":
@@ -7375,6 +7600,12 @@ class App(_BaseTk):
                     self._estado_moderno()
                 elif tipo == "abrir_web":
                     webbrowser.open(dato)
+                elif tipo == "confirmar":  # pregunta sí/no pedida desde un hilo de trabajo
+                    titulo, texto, caja, evento = dato
+                    try:
+                        caja.append(bool(messagebox.askyesno(titulo, texto, icon="warning")))
+                    finally:
+                        evento.set()
                 elif tipo == "fusion":
                     self.ultima_fusion = Path(dato)
                     self.btn_fusion.pack(side="left", padx=(8, 0))
@@ -7724,11 +7955,8 @@ class App(_BaseTk):
             if self.tema == "retro":
                 self.vacio.config(text="SIN EXPEDIENTES EN LA MESA.\n\nTocá [ + AGREGAR ARCHIVOS ] "
                                        "para empezar")
-            if not self._dnd_probado and self.cfg.get("dnd_intentos", 0) < 2:
-                self._dnd_probado = True
-                self.cfg["dnd_intentos"] = self.cfg.get("dnd_intentos", 0) + 1
-                guardar_config(self.cfg)
-                threading.Thread(target=self._instalar_dnd, daemon=True).start()
+            # Arrastrar y soltar es opcional y NO se instala solo: si tkinterdnd2 no está, la zona
+            # de archivos ya lo dice y quedan los botones.
             return
         try:
             self.tabla.drop_target_register(DND_FILES)
@@ -7739,17 +7967,6 @@ class App(_BaseTk):
             self.v_dnd.set("")
         except Exception:
             self.v_status.set("Arrastrar y soltar: no disponible (usá los botones)")
-
-    def _instalar_dnd(self):
-        try:
-            exe = _consola(Path(sys.executable))
-            r = subprocess.run([str(exe), "-m", "pip", "install", "--quiet",
-                                "--disable-pip-version-check", "tkinterdnd2"],
-                               capture_output=True, timeout=300, creationflags=NO_WINDOW)
-            if r.returncode == 0:
-                self.cola.put(("log", "Arrastrar y soltar instalado: se activa al reabrir el programa."))
-        except Exception:
-            pass
 
     def _soltar(self, evento):
         self.agregar_rutas(self.tk.splitlist(evento.data))
@@ -7848,7 +8065,7 @@ class App(_BaseTk):
         acc = {"comprimir": f"comprimir ({r.get('nivel', 'media')})",
                "dividir": f"dividir cada {r.get('n', 1)} págs.",
                "fusionar": "unir" + (" + blanco si impar" if r.get("blanco") else "")}[r["accion"]]
-        return (f" {self._corta(r['carpeta'], 60)}   »   {acc}"
+        return (f" {self._corta(r['carpeta'], 60 if self.tema == 'retro' else 30)}   »   {acc}"
                 + ("   [+Word/PPT]" if r.get("convertir") else ""))
 
     def _refrescar_reglas(self):
@@ -7894,8 +8111,8 @@ class App(_BaseTk):
     def _btn_vig(self, texto):
         try:
             self.btn_vig.config(text=texto)
-        except Exception:
-            pass
+        except tk.TclError:
+            pass  # el botón ya no existe (ventana cerrada)
 
     def auto_alternar(self):
         if self.vigilante:
@@ -7917,6 +8134,122 @@ class App(_BaseTk):
         self.v_vig.set(f"Vigilando {len(self.reglas)} carpeta(s)…")
         self._log(f"Vigilancia iniciada en {len(self.reglas)} carpeta(s).")
 
+
+# ------------------------------------------------------------- ícono de la ventana
+# PNG de 64 y 32 px (moderno y retro) generados por herramientas/icono.py; el programa los usa
+# con iconphoto. Para regenerarlos: python herramientas/icono.py y volver a pegar el base64.
+ICONOS_B64 = {
+    "moderno_64": """
+iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAIB0lEQVR42u1bbYxUVxl+3vecO9/LLoJAUxoprIXdNtQVKoLVnYbU
++KMhNmF0aUyMMUQk6g9N/GEbhmn8Y6L+EfuHNFVDlGZpRNpooq3MFoRoSpqoYQvlQwOmYmiX3ZnZ+bj3nNcfd2Y7+8nuzJ1lF/Yk
+JzeZ7J573+e8H8857/sS5jyE0mlQNptlJJPIv3eOcAdH4r4tgmwWyWTSZjIQgKQ1b0oL9/ae1Fjgo7f3pEZaeLZ/T7PZ8VQK3N9P
+BgDSaeE3rl5/BGI3Qsx6EYkC9g6JyyCiIkhdAfGFnQ+u/WcmQxYAUilR/f2wt9OIGQFIp4VrC35uz6WPW62/JoIvEkyXcuIAqYWx
+7WJg3AIEapAIx9nzXnrzN53vTpRhTgD4CJLZset0Gy9bmwbJfqUTUWuKsKYMgRgAArnDwvsSEIEUqzBYRWG8fBFCL9iR65kzJx7P
+1WSZNQBjwvcNblVO7JfKiXe75VsQsR75escL0gGIWAEsEWsn3AHjFs4bd/SrZ452vTUdCDSd8Nu+PJh0wvHXiFTcugUXBA0QYVEM
+EQg8duKOiCm45cJTf325KzsVCDSVzW/vu9ijnfBpgcSsLRsCTzJ2xbV/lxbrt8A06GMF1jCHFYFGPbf8+NmjD7090Sfoem8PADt2
+DbaR4qNgHbNefkrhRYCRgoXMg/0TAbEIN6R7BFbWlo3SiRgr9+iOXYNbARR8Wf3oQBNVf/szF34Sjq78bqV40yPiSXHfiiDsMD7/
+mQTCIYa10hLDEAGYCeWKxR//kkfZteAGXyRivVB0pS4Xb/707K83fq/eFKhGcpAh+9mv/OtBgX1HRDRgaaKJEAGeEbQnFF44cD/a
+EwqeaR0AWhGG8wb7n/8PhvMGWlGjWicACxF5BN506si6qzWZNQD0ZrM8AFgj3l4n3B5yS0MeEemZPm6k4JuRZ9BCAAIzNRIxRoeX
+h9zy8F4AP6jJzABoYOAJk0qJAuxu65VAwG3DnGJAMVWfrZpUdbaBuFO2XgmA3Z1KiRoYeMIAIE6nhQDINedKN5PqtKYkoOb2VCTY
+GZA3JWtKwqQ6rzlXugFIOi2ks1kwAKvIdindRq47YqhJjqvVLI8Zs/ABOji2TQIxWseVuLkuAP/IZsE6v/EcYQCAYANY+eSWmvvw
+XMEC1BwENQAKRQuigPyMQKoybgCA/MZz4xxdJIgdy40aHPjZDbw/7Pk0Rpr9ZqBQtAiHAmXfkclEiIKhdATCjfc9fOkLHdjRE4Ox
+AtXg9lkBmID3bnr48Uv/Q8UVhByCtU1/pEzBBINjbiJA94YwHnskFlBIFCgF/OhwgCCM3Si0aJTKAmsB1/OfjUxTfd4cMvhkdxTP
+7lsFRxMqroB5gQNABDAHM7UGhnMGPV1RPPsNH4RyJRgQFua5firipYDhnEVPVxTP7VuFRIxRrkjTRGnRAFDjFyN5i0c3RfHD76xB
+R5tCsdwcCIsKgJom5PIW69aGcPBbq7F8WXMgLDoAAN8n5Ect1t3/IQijJQHTXQqAiM8JamcDa31+MJI3+Nh9IRzYvxof/YiC28DR
+fEEnOmqyLIsrRMKTb4UIQMUT7PhEHHtTK3Dw0A10tDHMHOinXhwqT9B66q0Nh/2jSzRE944PGEeXq4zQNEjk9XzbcpBEaypzWbAA
+iAR7dRbUevMGABFQGLUw0uw9gUApQjwajPXq+bBRxcCLr3yAl/9wC5EQNZVLJgDliuCbe1bg6Z3tY+svWABq14u/f3ME7/67jLY4
+N5zpAXxhb+UMXj+Tw9M725v2K3pejB+E57+9BsffGAYzAdJYQo3qbomeearDD2O8wAGo5ZEf7ozg4c5IS3zLonCC1vpptcAORUyL
+LwpopmAtC4sMgKUwuBQGl8LgUhhcCoNz2e3phKtWj9zVYTDo0+PCCINFC2NvHwZFBMsS81OFOicARHwGVixZHPz5jWrRkoxTXCKg
+WLJjzqkWpo68OoRf/W4I4dDMdT5Efpj79KMxPLdvNRxNLdUEXWdXs36NFeD6f90pBdGKYGVyGPzt68O4fK2CZXGGsTIjAMYCx/88
+jP17VmDNSmcsSxxcZPpQ1noNKM1ljZBD03L0QnG8OgOE7399FY68OgTFvtZMBwEToVSxSD6WwJqVjl8uF7wGjMmqExe2SFV7L8Ma
+P8HfBBef+HvNFLZtjmHb5lhDviM4RwSqyngZABIXtggnkz4zNcKDxisI+ZE78BrQsbS3zGJaBJb/r98bArHxCmKEBwEgmYTlTIYE
+AD3grj9vxVxiFaGq3gY6xtLdNIvJCCz/X2+LrCJkxVx6wF1/HgBlMiQMQHp7T1ZLR/kY6wjkzrWAtI6RA5Z1BAAf6+8n09t7UgHw
+e2sGkkkLAIr0YVPJVYhU02YggoYrQxqZt9FZIVJsKrmKIn24XmZf0TJkUylRp46su2qse8iJdLCINc0IHwkRmAFHU2CVIlPN2vqR
+GfiFiDVOpIONdQ+dOrLuaiolCtWSeaoHKZ0G/entd+LU5rzFOvqQmaZcfkZbJ0K+aLF393J8anMc1op/AmzZGcNf/29/L+DwsSEk
+ojzuzCGwRumEsl7xouTcrU/2bCrUt9fV8QASQOjMia7c9r6LfczeaebwtA0T05MkQTxC+MXxIbz4ygeYr6YKpQjxCE0SnjmsYL1R
+a2zf2RNduSd7hOs7yVrWMkPUbLHsnJ1cnQk02DIzEYR7smlqEgj3YttcbdzTjZP10eFubp2d/bh3m6cna8Td1D7/fxU+8VOXUf75
+AAAAAElFTkSuQmCC
+""",
+    "moderno_32": """
+iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEhElEQVR42sWXS2yUVRTHf+fe+82rb0mBAkUSEQ0JC1kYxRofCRoT
+X5tqCBhduFPjUqJJoSwMcWN0Q8JWCImz1pCwIiFoXOhWjEYDgUpLcUrnPd+9x8XHDDN1Op1Wojc5m7l3vvM/r/85R2g709Nq83nx
+AM9M3xz0mcY2QuygzsZOCoyLbTW6cTG/pbhSB4C03h5Tw6yEJw5dedxFmQ8JYSpovFkUy784Kngjbh5jLsWN6hffn3vkh6auFoDp
+6a9tPv+GP3D41xlr07PGptFQAY03pDQEULRlo4jFuhzB1/C+duzy2d0nmjql6ZIDh36eSQ9sna2VF4KIhlpdbSNWRGTdALJpwZj2
+/ykKXlRMKjduaqU/j10+9+iJ6Wm1AvDkW7885iT7o/f12Ii31RrywlOD7NuToVpT1oshf77ArYIncoJqR0BUsd7alIu1sv+7r/b8
+5ADEc9Sk0/i4ghiRRhzYtyfDK88Oc6cYMAa0T+UCfHvxDvO3fbdbQT3GppFa5Sjwpjt4ZG6gHIpTPq4gkiScCFRqylIxsFwKWAPW
+gJi1AXgPPvQAKFgfVxBk6uCRuQFX9EuTRuwm1UZHURjhnmKB5XKg3tCelgeF4UFDKlrp+s6XiS42Ff3SpDPqLWK72qYKUSRc/7PB
+p6fnmRh3Pa2PPWQzwmLBrwEisdGot05spL0eGoFqPTCQM5ya2bFqQgYFY4Qrv1f5+PM5FgvKQE7wvkc4bKSm38x2VnBOsLa7RE6w
+BiYnImY/2Mqu7RHFcsCuQWN9A1Clp0ubV6VyYGzYcvy9LezalloThOE+H2uFSi0wOmI5/n4CYrmUlPJ/AgDAGqFaVR4YTkDs3pmm
+Xu9OaBsCoJokXbs0fxsdskxuTbFzIsXYiGPfw1neeX2Mck0xXRC4jSgXaWeMFRa5ezeR6+SJrsm9XgAisFT0/LXksVa6ZqPefbd9
+i0PoTeOuf8uTGF690eDtT65SriQU3a0yjBGWS57DL4/x0bub0XAfADRLLYqE8TFLwcqq5WUk4YXRYdvb/+sBICKgMDHuOPvZg5TK
+3btkM9FEYDBnWmzK/cqBJLnarOvZGxRnew8T6wZQLAe+PLPA3ELcGjiMgUpVeXFqkFefG7lXKX0MMn0DCCFJwj+u1zmdv41rc781
+wnI5cHMx5rXnR1oh6GeKceobgkl1DJTZjCF/folvLi4jJLPA6JBFFfY+lOHUzA6u32wQRXK3OoRGQ5nan1sfp/iGuCDWGwgrW/Ct
+Qky43WzHyuiQbbn1paeH1uSKvpwq1ptBO3INWBSJOnwWOSGdSiQVdX7RB8X7Tom9EkJ/xZzoYnHQjlwzF85MlBS9ZF0WVfzK9tve
+hpu8LyKI6RRjEn4Oq/SJtu9667IoeunCmYmSAVDLyeBrIJbVur5IEo71SGQFIyTjWdMEsQRfQy0nAf6xmNTLC0FFg4BtUlgISi5j
+2Ls7s6H2vFiI+e1a3TsrJpXtsph0W818XEbVJzFDCEGp1HRDAKLIkcsN4OMuq1nfy6n0ptTVh3X1GDev9FhO/8/1/G+03FOsVrzp
+PAAAAABJRU5ErkJggg==
+""",
+    "retro_64": """
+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
+LEctE1MAAAAASUVORK5CYII=
+""",
+    "retro_32": """
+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
+""",
+}
 
 # ------------------------------------------------------------- fuentes incluidas
 # VT323 (recortada a caracteres latinos) y Share Tech Mono (sin modificar), ambas bajo
@@ -9124,9 +9457,9 @@ if __name__ == "__main__":
     except Exception:
         texto = traceback.format_exc()
         try:
-            (Path.home() / "pdf_master_error.log").write_text(texto, encoding="utf-8")
-        except Exception:
-            pass
+            LOG_ERRORES.write_text(texto, encoding="utf-8")
+        except OSError:
+            pass  # sin dónde escribir el registro; igual se muestra el cartel
         try:
             raiz = tk.Tk()
             raiz.withdraw()

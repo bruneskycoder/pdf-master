@@ -2,6 +2,28 @@
 
 Formato: versión, qué cambia para quien lo usa y, aparte, lo técnico.
 
+## 6.1 — 2026-12-07
+
+**Para quien lo usa**
+
+- **Ejecutable de Windows.** Se puede bajar `PDFMaster.exe` desde Releases y usarlo sin instalar Python (el `.pyw` sigue disponible). Es un solo archivo con ícono propio. Como no está firmado, Windows puede mostrar «Windows protegió su PC»: «Más información» » «Ejecutar de todas formas» (el README lo explica). El `.exe` no incluye arrastrar y soltar.
+- **Ícono propio** en la ventana y en la barra de tareas (antes mostraba el de Python), también en las ventanas secundarias. Cambia junto con el tema.
+- Las capturas del tema moderno del README salen ahora de Windows.
+- Las ventanas quedan siempre dentro del área de trabajo, sin pisar la barra de tareas.
+- **Licencias de terceros.** `PDFMaster.exe` incluye PyMuPDF (AGPL-3.0), así que el ejecutable se distribuye bajo AGPL-3.0 (el código del repositorio sigue siendo MIT, con el código fuente completo a la vista). Cada release adjunta `LICENCIAS-TERCEROS.txt`, que también va dentro del `.exe`.
+- **Arrastrar y soltar ya no se instala solo.** Funciona si `tkinterdnd2` ya está instalado; si no, se usan los botones y el programa no lanza pip.
+- **Verificación del instalador de LibreOffice más estricta.** Si no se puede bajar el archivo de verificación (SHA-256), el programa ya no instala en silencio: avisa y pide confirmación explícita; si la respuesta es no, abre libreoffice.org.
+- La ventana «Carpetas automáticas» abrevia las rutas largas igual que la principal.
+
+**Técnico**
+
+- `herramientas/icono.py` dibuja el ícono con Pillow (sin recursos externos): `docs/icono/pdf_master.ico` (16 a 256 px, cada tamaño dibujado a su resolución, con un dibujo más simple a 16-24 px), `pdf_master.png` y la variante del otro tema. Los PNG de 64 y 32 px van incrustados en `ICONOS_B64`; `App._poner_icono` los aplica con `iconphoto(True, …)` y `cambiar_tema` los cambia. `declarar_app_id()` fija el `AppUserModelID` `PDFMaster.App` antes de crear la ventana (no hace nada fuera de Windows).
+- Modo motor: congelado no hay un Python aparte, así que el motor PDF corre llamando al propio ejecutable (`PDFMaster.exe --motor <archivo> <cfg>`); `correr_motor()` lo despacha al inicio, antes de abrir tkinter. Sin consola puede no haber salida estándar: el resultado también se lee de un archivo (`PDFMASTER_SALIDA`). Congelado no se busca otro Python ni se instala nada con pip (PyMuPDF y Pillow vienen incluidos); si faltara algo, el mensaje manda a bajar el `.exe` de nuevo.
+- Armado: `pdf_master.spec` (PyInstaller, `--onefile` sin consola, con `collect_all` de PyMuPDF y Pillow y los módulos que usa solo el motor). **PyInstaller es una dependencia solo de armado**, no del programa. `.github/workflows/publicar.yml` construye, prueba con `tests/humo_exe.py` (operaciones «info» y «img_preparar» a través del `.exe`) y publica el release al subir una etiqueta `v*`; `pruebas.yml` suma un trabajo que arma y prueba el `.exe` en cada push.
+- `--motor` solo ejecuta `motor_pdf.py` dentro de la carpeta temporal del sistema (si no, sale con código 2). `guardar_config` y otros fallos silenciosos se anotan en `pdf_master_error.log`; los `except` ignorados llevan comentario con el motivo. pip instala `pymupdf>=1.24,<3` y `pillow>=10,<14`.
+- CI: versiones fijadas (`==`), LibreOffice en Ubuntu para que `test_conversion.py` corra, cobertura informativa en Ubuntu/3.12; `publicar.yml` toma las notas de `docs/release-<versión>.md` o del CHANGELOG (`herramientas/notas_release.py`) y falla si `VERSION` no coincide con la etiqueta; `herramientas/licencias.py` genera `LICENCIAS-TERCEROS.txt`.
+- Pruebas nuevas en `tests/test_exe.py` (modo motor sin abrir tkinter, nada de pip congelado, subproceso congelado, ícono y su cambio con el tema, `AppUserModelID`, generador del ícono).
+
 ## 6.0 — 2026-12-05
 
 **Para quien lo usa**

@@ -180,7 +180,10 @@ def m_retro():
     """Entrada al modo retro: una captura a mitad del encendido y después el arranque de siempre."""
     global PREF
     PREF = "retro_"
-    app.geometry(os.environ.get("GEO", "920x700+0+0"))
+    if os.environ.get("GEO"):
+        app.geometry(os.environ["GEO"])
+    else:  # mismo tope que el programa: nunca debajo de la barra de tareas
+        pm.geo_ventana(app, 920, 700, "+0+0")
     app.cfg["apariencia"] = "auto"
     app.update()
     app.cambiar_tema("retro", transicion=True)
